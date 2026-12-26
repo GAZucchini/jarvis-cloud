@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="J.A.R.V.I.S.">
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="#10151c" stroke="#2c3a4a" stroke-width="16"/>
+  <circle cx="256" cy="256" r="148" fill="none" stroke="#e0b15a" stroke-width="56"/>
+  <circle cx="256" cy="256" r="44" fill="#f6e2b0"/>
+</svg>

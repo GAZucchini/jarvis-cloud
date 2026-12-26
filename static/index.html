@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>J.A.R.V.I.S. locale</title>
+  <link rel="icon" href="/static/jarvis.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <style>
     :root {
       color-scheme: dark;
@@ -404,9 +408,28 @@
       }
     });
 
-    addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
-    loadHealth();
-    loadPending();
+    async function loadHistory() {
+      try {
+        const response = await fetch("/api/chat/history");
+        const data = await response.json();
+        const messages = data.messages || [];
+        if (!messages.length) {
+          addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+          return;
+        }
+        messages.forEach((item) => {
+          addBubble(item.role === "user" ? "user" : "assistant", item.content);
+        });
+      } catch (error) {
+        addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+      }
+    }
+
+    (async () => {
+      await loadHistory();
+      loadHealth();
+      await loadPending();
+    })();
   </script>
 </body>
 </html>

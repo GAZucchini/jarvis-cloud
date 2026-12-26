@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aether — Agentic Workspace</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink: "#0b0d10",
+            panel: "#111419",
+            line: "#222731",
+            mute: "#8b93a1",
+            accent: "#7c8cff",
+            ok: "#3dd68c"
+          },
+          fontFamily: {
+            sans: ["IBM Plex Sans", "sans-serif"],
+            mono: ["IBM Plex Mono", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --left: 280px;
+      --right: 460px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: #0b0d10;
+      color: #e8edf5;
+      font-family: "IBM Plex Sans", sans-serif;
+    }
+    button, textarea, select, input { font: inherit; }
+    .app {
+      height: 100vh;
+      display: grid;
+      grid-template-columns: var(--left) 6px minmax(0, 1fr) 6px var(--right);
+      background: #0b0d10;
+    }
+    .app.left-collapsed { --left: 0px; }
+    .app.right-collapsed { --right: 0px; }
+    .panel {
+      background: #111419;
+      border-color: #222731;
+      min-width: 0;
+      min-height: 0;
+    }
+    .resize {
+      cursor: col-resize;
+      background: #0b0d10;
+      position: relative;
+    }
+    .resize::after {
+      content: "";
+      position: absolute;
+      inset: 0 2px;
+      background: #222731;
+    }
+    .scroll { overflow: auto; }
+    .scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .scroll::-webkit-scrollbar-thumb { background: #2a3140; border-radius: 99px; }
+    .chip, .pill, .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid #222731;
+      border-radius: 999px;
+      padding: 3px 8px;
+      font-size: 12px;
+    }
+    .tag.done { color: #3dd68c; border-color: rgba(61,214,140,.35); background: rgba(61,214,140,.08); }
+    .tag.wait { color: #f5c16c; border-color: rgba(245,193,108,.35); background: rgba(245,193,108,.08); }
+    .tag.err { color: #ff7b7b; border-color: rgba(255,123,123,.35); background: rgba(255,123,123,.08); }
+    .icon-btn, .ghost, .primary, .danger, .okbtn {
+      border: 1px solid #222731;
+      background: #161b22;
+      color: #e8edf5;
+      border-radius: 10px;
+      padding: 7px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .icon-btn { width: 34px; height: 34px; justify-content: center; padding: 0; }
+    .primary { background: #5b67f0; border-color: #5b67f0; }
+    .okbtn { background: rgba(61,214,140,.12); border-color: rgba(61,214,140,.35); color: #3dd68c; }
+    .danger { background: rgba(255,123,123,.1); border-color: rgba(255,123,123,.3); color: #ff8d8d; }
+    .ghost:hover, .icon-btn:hover, .primary:hover, .okbtn:hover, .danger:hover { filter: brightness(1.08); }
+    .card {
+      border: 1px solid #222731;
+      background: #141820;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .card-h {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      background: transparent;
+      color: inherit;
+      border: 0;
+      cursor: pointer;
+      text-align: left;
+    }
+    .md p { margin: 0 0 8px; line-height: 1.55; }
+    .md code, .mono { font-family: "IBM Plex Mono", monospace; }
+    .diff-add { background: rgba(61,214,140,.12); color: #b8f5d4; }
+    .diff-del { background: rgba(255,123,123,.12); color: #ffc9c9; }
+    .toast-wrap {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 50;
+    }
+    .toast {
+      background: #171c24;
+      border: 1px solid #2a3140;
+      border-radius: 12px;
+      padding: 10px 12px;
+      min-width: 240px;
+      box-shadow: 0 12px 30px rgba(0,0,0,.35);
+    }
+    .mobile-bar, .drawer-backdrop { display: none; }
+    .fullscreen {
+      position: fixed;
+      inset: 16px;
+      z-index: 40;
+      background: #111419;
+      border: 1px solid #222731;
+      border-radius: 16px;
+      display: none;
+      flex-direction: column;
+    }
+    .fullscreen.open { display: flex; }
+    @media (max-width: 980px) {
+      .app {
+        height: calc(100vh - 110px);
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr;
+      }
+      .app .sidebar, .app .workspace, .app .resize { display: none !important; }
+      .app .sidebar.open, .app .workspace.open {
+        display: flex !important;
+        position: fixed;
+        inset: 52px 0 58px 0;
+        z-index: 30;
+      }
+      .drawer-backdrop.open {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,.45);
+        z-index: 20;
+      }
+      .mobile-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        border-bottom: 1px solid #222731;
+        background: #111419;
+        position: relative;
+        z-index: 40;
+      }
+      .mobile-tabs {
+        display: flex;
+        border-top: 1px solid #222731;
+        background: #111419;
+        position: relative;
+        z-index: 40;
+      }
+      .mobile-tabs button { flex: 1; border: 0; background: transparent; color: #8b93a1; padding: 12px; }
+      .mobile-tabs button.active { color: #e8edf5; }
+    }
+    @media (min-width: 981px) {
+      .mobile-tabs { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="mobile-bar">
+    <button class="icon-btn" id="openLeft" aria-label="Apri sessioni"><i data-lucide="panel-left"></i></button>
+    <strong>Aether</strong>
+    <button class="icon-btn" id="openRight" aria-label="Apri workspace"><i data-lucide="panel-right"></i></button>
+  </div>
+  <div class="drawer-backdrop" id="backdrop"></div>
+
+  <div class="app" id="app">
+    <aside class="panel sidebar scroll flex flex-col border-r border-line" id="sidebar">
+      <div class="p-3 border-b border-line flex items-center justify-between gap-2">
+        <div>
+          <div class="text-sm font-semibold tracking-wide">AETHER</div>
+          <div class="text-xs text-mute">Agentic workspace</div>
+        </div>
+        <button class="icon-btn hidden md:inline-flex" id="collapseLeft" aria-label="Comprimi sidebar"><i data-lucide="chevrons-left"></i></button>
+      </div>
+      <div class="p-3">
+        <button class="primary w-full justify-center" id="newSession"><i data-lucide="plus"></i>Nuova sessione</button>
+      </div>
+      <div class="px-3 pb-2 text-xs uppercase tracking-wider text-mute">Cronologia</div>
+      <div class="px-2 flex flex-col gap-1" id="threadList"></div>
+      <div class="mt-4 px-3 pb-2 text-xs uppercase tracking-wider text-mute">Contesto & Tool collegati</div>
+      <div class="px-3 pb-3 flex flex-col gap-2" id="contextList"></div>
+      <div class="px-3 pb-4 flex flex-col gap-2" id="toolList"></div>
+    </aside>
+    <div class="resize" id="resizeLeft" data-side="left"></div>
+
+    <main class="flex flex-col min-w-0 min-h-0 bg-ink">
+      <header class="h-14 px-4 border-b border-line flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="font-medium truncate" id="sessionTitle">Migrazione schema utenti</div>
+          <div class="text-xs text-mute" id="sessionMeta">Agente · in attesa di conferma</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="tag wait" id="sessionStatus">In attesa</span>
+          <button class="icon-btn hidden md:inline-flex" id="toggleLeftDesk" aria-label="Mostra sidebar"><i data-lucide="panel-left"></i></button>
+          <button class="icon-btn hidden md:inline-flex" id="toggleRightDesk" aria-label="Mostra workspace"><i data-lucide="panel-right"></i></button>
+        </div>
+      </header>
+      <section class="scroll flex-1 px-4 py-4 space-y-4" id="chatLog"></section>
+      <form class="border-t border-line p-3 bg-panel" id="composer">
+        <div class="flex flex-wrap gap-2 mb-2" id="chipRow"></div>
+        <textarea id="prompt" rows="2" class="w-full resize-none rounded-xl border border-line bg-ink px-3 py-2 outline-none focus:border-accent" placeholder="Chiedi all'agente, oppure usa @file @web @docs"></textarea>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" class="ghost" data-chip="@file"><i data-lucide="file"></i>@file</button>
+          <button type="button" class="ghost" data-chip="@web"><i data-lucide="globe"></i>@web</button>
+          <button type="button" class="ghost" data-chip="@docs"><i data-lucide="book-open"></i>@docs</button>
+          <select id="modeSelect" class="ghost bg-ink">
+            <option>Chat</option>
+            <option>Piano</option>
+            <option selected>Agente</option>
+          </select>
+          <select id="modelSelect" class="ghost bg-ink">
+            <option>Aether 4.1</option>
+            <option>Aether Mini</option>
+            <option>Locale Parser</option>
+          </select>
+          <label class="chip cursor-pointer">
+            <input type="checkbox" id="autoApprove">
+            <span id="approveLabel">Chiedi conferma</span>
+          </label>
+          <div class="flex-1"></div>
+          <button type="button" class="danger hidden" id="stopBtn"><i data-lucide="square"></i>Stop</button>
+          <button type="submit" class="primary" id="sendBtn"><i data-lucide="send"></i>Invia</button>
+        </div>
+      </form>
+    </main>
+
+    <div class="resize" id="resizeRight" data-side="right"></div>
+    <aside class="panel workspace flex flex-col border-l border-line" id="workspace">
+      <div class="min-h-14 px-3 py-2 border-b border-line flex flex-wrap items-center gap-2">
+        <button class="ghost tab-btn" data-tab="preview">Anteprima</button>
+        <button class="ghost tab-btn" data-tab="diff">Codice & Diff</button>
+        <button class="ghost tab-btn" data-tab="logs">Log / Traccia</button>
+        <div class="flex-1"></div>
+        <button class="icon-btn hidden md:inline-flex" id="collapseRight" aria-label="Comprimi workspace"><i data-lucide="chevrons-right"></i></button>
+      </div>
+      <div class="flex-1 min-h-0 scroll p-3" id="workspaceBody"></div>
+    </aside>
+  </div>
+
+  <div class="mobile-tabs">
+    <button data-mobile="left">Sessioni</button>
+    <button class="active" data-mobile="chat">Chat</button>
+    <button data-mobile="right">Workspace</button>
+  </div>
+  <div class="toast-wrap" id="toasts"></div>
+  <div class="fullscreen" id="fullscreen">
+    <div class="h-12 px-4 border-b border-line flex items-center justify-between">
+      <strong>Anteprima a tutto schermo</strong>
+      <button class="icon-btn" id="closeFull"><i data-lucide="x"></i></button>
+    </div>
+    <div class="scroll flex-1 p-5" id="fullscreenBody"></div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const icons = () => window.lucide && lucide.createIcons();
+    const state = {
+      generating: false,
+      stopRequested: false,
+      tab: "preview",
+      logFilter: "all",
+      chips: [],
+      threads: [
+        { id: "t1", title: "Migrazione schema utenti", status: "wait" },
+        { id: "t2", title: "Audit dipendenze frontend", status: "done" },
+        { id: "t3", title: "Deploy staging fallito", status: "err" }
+      ],
+      files: [
+        { name: "schema.sql", kind: "file" },
+        { name: "models/user.py", kind: "file" }
+      ],
+      tools: [
+        { id: "fs", name: "filesystem MCP", on: true },
+        { id: "gh", name: "GitHub API", on: false },
+        { id: "docs", name: "Docs search", on: true },
+        { id: "sh", name: "Shell locale", on: true }
+      ],
+      messages: [],
+      diffs: [],
+      logs: [],
+      artifact: { title: "", html: "" }
+    };
+
+    function toast(text) {
+      const el = document.createElement("div");
+      el.className = "toast";
+      el.textContent = text;
+      $("toasts").appendChild(el);
+      setTimeout(() => el.remove(), 2400);
+    }
+
+    function statusLabel(status) {
+      return status === "done" ? "Completato" : status === "err" ? "Errore" : "In attesa";
+    }
+
+    function demoSession() {
+      state.messages = [
+        { role: "user", text: "Prepara la migrazione della tabella users: aggiungi `last_seen_at` e un indice su email." },
+        {
+          role: "assistant",
+          text: "Ho analizzato lo schema e preparato un piano in 4 step. Prima di toccare il database ti chiedo conferma.",
+          plan: [
+            { label: "Leggere schema attuale", status: "done" },
+            { label: "Cercare riferimenti a users.email", status: "done" },
+            { label: "Generare migrazione e diff", status: "done" },
+            { label: "Applicare modifica a 3 file", status: "wait" }
+          ],
+          tools: [
+            { name: "search_files", params: '{ "query": "CREATE TABLE users" }', ms: 86, open: true, result: "Trovato schema.sql e models/user.py" },
+            { name: "edit_file", params: '{ "path": "schema.sql", "action": "draft" }', ms: 142, open: false, result: "Bozza migrazione pronta, non applicata" }
+          ],
+          metrics: [
+            { label: "File coinvolti", value: "3" },
+            { label: "Rischio", value: "Medio" },
+            { label: "Downtime", value: "0s" }
+          ],
+          table: [
+            ["File", "Cambio", "Impatto"],
+            ["schema.sql", "ADD COLUMN + INDEX", "Alto"],
+            ["models/user.py", "campo last_seen_at", "Medio"],
+            ["api/users.py", "select aggiornata", "Basso"]
+          ],
+          options: ["Applicare in transazione", "Solo dry-run", "Aprire PR"],
+          approval: {
+            title: "Applica modifica a 3 file",
+            detail: "La migrazione aggiunge users.last_seen_at e un indice univoco su email. Nessuna scrittura è ancora avvenuta.",
+            status: "pending"
+          }
+        }
+      ];
+      state.diffs = [
+        {
+          file: "schema.sql",
+          status: "pending",
+          lines: [
+            { t: "ctx", s: "CREATE TABLE users (" },
+            { t: "ctx", s: "  id INTEGER PRIMARY KEY," },
+            { t: "del", s: "  email TEXT NOT NULL" },
+            { t: "add", s: "  email TEXT NOT NULL UNIQUE," },
+            { t: "add", s: "  last_seen_at TEXT" },
+            { t: "ctx", s: ");" }
+          ]
+        },
+        {
+          file: "models/user.py",
+          status: "pending",
+          lines: [
+            { t: "ctx", s: "class User:" },
+            { t: "ctx", s: "    email: str" },
+            { t: "add", s: "    last_seen_at: str | None = None" }
+          ]
+        }
+      ];
+      state.logs = [
+        { t: "00:01.120", kind: "plan", text: "Piano creato: 4 step", ms: 40 },
+        { t: "00:01.206", kind: "tool", text: "search_files completato", ms: 86 },
+        { t: "00:01.348", kind: "tool", text: "edit_file bozza generata", ms: 142 },
+        { t: "00:01.410", kind: "gate", text: "In attesa di approvazione umana", ms: 0 }
+      ];
+      state.artifact = {
+        title: "Report migrazione users",
+        html: `<article class="md">
+          <h2 class="text-xl font-semibold mb-2">Migrazione users</h2>
+          <p>Obiettivo: tracciare l'ultimo accesso e rendere l'email univoca.</p>
+          <div class="grid grid-cols-3 gap-2 my-3">
+            <div class="card p-3"><div class="text-xs text-mute">File</div><div class="text-lg">3</div></div>
+            <div class="card p-3"><div class="text-xs text-mute">Query</div><div class="text-lg">2</div></div>
+            <div class="card p-3"><div class="text-xs text-mute">Rollback</div><div class="text-lg">Pronto</div></div>
+          </div>
+          <p>La modifica resta in anteprima finché non approvi il gate o accetti il diff.</p>
+        </article>`
+      };
+    }
+
+    function renderThreads() {
+      $("threadList").innerHTML = state.threads.map((thread) => `
+        <button class="w-full text-left px-3 py-2 rounded-xl hover:bg-[#171c24] ${thread.id === "t1" ? "bg-[#171c24]" : ""}" data-thread="${thread.id}">
+          <div class="text-sm truncate">${thread.title}</div>
+          <span class="tag ${thread.status} mt-1">${statusLabel(thread.status)}</span>
+        </button>
+      `).join("");
+    }
+
+    function renderContext() {
+      $("contextList").innerHTML = state.files.map((file) => `
+        <div class="chip justify-between"><span class="mono">${file.name}</span><i data-lucide="paperclip" class="w-3.5 h-3.5"></i></div>
+      `).join("");
+      $("toolList").innerHTML = state.tools.map((tool) => `
+        <label class="flex items-center justify-between gap-2 card px-3 py-2">
+          <span class="text-sm">${tool.name}</span>
+          <input type="checkbox" data-tool="${tool.id}" ${tool.on ? "checked" : ""}>
+        </label>
+      `).join("");
+    }
+
+    function planHtml(plan) {
+      if (!plan) return "";
+      const icon = { done: "check-circle-2", run: "loader-circle", wait: "circle" };
+      return `<div class="card">
+        <button class="card-h" data-toggle>
+          <span class="flex items-center gap-2"><i data-lucide="list-checks"></i>Piano a step</span>
+          <i data-lucide="chevron-down"></i>
+        </button>
+        <div class="px-3 pb-3 space-y-2">${plan.map((step) => `
+          <div class="flex items-center gap-2 text-sm">
+            <i data-lucide="${icon[step.status] || "circle"}" class="${step.status === "done" ? "text-ok" : step.status === "run" ? "text-accent" : "text-mute"}"></i>
+            <span>${step.label}</span>
+          </div>`).join("")}
+        </div>
+      </div>`;
+    }
+
+    function toolsHtml(tools) {
+      if (!tools) return "";
+      return tools.map((tool, index) => `
+        <div class="card">
+          <button class="card-h" data-toggle>
+            <span class="flex items-center gap-2 mono text-sm"><i data-lucide="wrench"></i>${tool.name}</span>
+            <span class="text-xs text-mute">${tool.ms} ms</span>
+          </button>
+          <div class="px-3 pb-3 ${tool.open ? "" : "hidden"}">
+            <div class="text-xs text-mute mb-1">Parametri</div>
+            <pre class="mono text-xs bg-ink border border-line rounded-lg p-2 overflow-auto">${tool.params}</pre>
+            <div class="text-sm mt-2">${tool.result}</div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function generativeHtml(msg) {
+      let html = "";
+      if (msg.metrics) {
+        html += `<div class="grid grid-cols-3 gap-2">${msg.metrics.map((m) => `
+          <div class="card p-3"><div class="text-xs text-mute">${m.label}</div><div class="text-lg font-semibold">${m.value}</div></div>
+        `).join("")}</div>`;
+      }
+      if (msg.table) {
+        html += `<div class="card overflow-auto"><table class="w-full text-sm">${msg.table.map((row, i) => `
+          <tr class="${i === 0 ? "text-mute" : ""}">${row.map((cell) => `<td class="px-3 py-2 border-t border-line">${cell}</td>`).join("")}</tr>
+        `).join("")}</table></div>`;
+      }
+      if (msg.options) {
+        html += `<div class="flex flex-wrap gap-2">${msg.options.map((opt) => `<button class="ghost" data-option="${opt}">${opt}</button>`).join("")}</div>`;
+      }
+      return html;
+    }
+
+    function approvalHtml(approval) {
+      if (!approval) return "";
+      const pending = approval.status === "pending";
+      return `<div class="card p-3 border-accent/40">
+        <div class="flex items-center gap-2 font-medium"><i data-lucide="shield-alert"></i>${approval.title}</div>
+        <p class="text-sm text-mute mt-2">${approval.detail}</p>
+        ${pending ? `<div class="flex flex-wrap gap-2 mt-3">
+          <button class="okbtn" data-approve="ok">Approva</button>
+          <button class="danger" data-approve="no">Rifiuta</button>
+          <button class="ghost" data-approve="edit">Modifica</button>
+        </div>` : `<div class="tag ${approval.status === "approved" ? "done" : "err"} mt-3">${approval.status === "approved" ? "Approvata" : approval.status === "edited" ? "Modificata" : "Rifiutata"}</div>`}
+      </div>`;
+    }
+
+    function renderChat() {
+      $("chatLog").innerHTML = state.messages.map((msg) => {
+        if (msg.role === "user") {
+          return `<div class="flex justify-end"><div class="max-w-[80%] rounded-2xl bg-[#1a2230] px-3 py-2">${msg.text}</div></div>`;
+        }
+        return `<div class="space-y-3 max-w-[92%]">
+          <div class="text-xs text-mute">Aether · ${$("modeSelect").value}</div>
+          ${planHtml(msg.plan)}
+          ${toolsHtml(msg.tools)}
+          <div class="md"><p>${msg.text}</p></div>
+          ${generativeHtml(msg)}
+          ${approvalHtml(msg.approval)}
+        </div>`;
+      }).join("") + (state.generating ? `<div class="text-sm text-accent" id="genStatus">Pianificazione...</div>` : "");
+      $("chatLog").scrollTop = $("chatLog").scrollHeight;
+      icons();
+    }
+
+    function renderChips() {
+      $("chipRow").innerHTML = state.chips.map((chip, i) => `
+        <span class="chip">${chip}<button class="text-mute" data-remove-chip="${i}">×</button></span>
+      `).join("");
+    }
+
+    function renderWorkspace() {
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.classList.toggle("primary", btn.dataset.tab === state.tab);
+      });
+      if (state.tab === "preview") {
+        $("workspaceBody").innerHTML = `
+          <div class="flex flex-col gap-2 mb-3">
+            <strong>${state.artifact.title}</strong>
+            <div class="flex flex-wrap gap-2">
+              <button class="ghost" id="copyArtifact">Copia</button>
+              <button class="ghost" id="exportArtifact">Esporta</button>
+              <button class="ghost" id="fullArtifact">Apri a tutto schermo</button>
+            </div>
+          </div>
+          <div class="card p-4">${state.artifact.html}</div>`;
+      } else if (state.tab === "diff") {
+        $("workspaceBody").innerHTML = state.diffs.map((diff, index) => `
+          <div class="card mb-3">
+            <div class="px-3 py-2 border-b border-line flex items-center justify-between gap-2">
+              <span class="mono text-sm">${diff.file}</span>
+              <span class="tag ${diff.status === "accepted" ? "done" : diff.status === "rolled" ? "err" : "wait"}">${diff.status === "accepted" ? "Accettata" : diff.status === "rolled" ? "Ripristinata" : "In revisione"}</span>
+            </div>
+            <pre class="mono text-xs p-0 m-0">${diff.lines.map((line) => {
+              const cls = line.t === "add" ? "diff-add" : line.t === "del" ? "diff-del" : "";
+              const mark = line.t === "add" ? "+" : line.t === "del" ? "-" : " ";
+              return `<div class="px-3 py-0.5 ${cls}">${mark} ${line.s}</div>`;
+            }).join("")}</pre>
+            <div class="p-3 flex gap-2">
+              <button class="okbtn" data-diff="accept" data-index="${index}">Accetta modifica</button>
+              <button class="danger" data-diff="rollback" data-index="${index}">Ripristina (Rollback)</button>
+            </div>
+          </div>
+        `).join("");
+      } else {
+        const kinds = ["all", "plan", "tool", "gate", "sys"];
+        const rows = state.logs.filter((log) => state.logFilter === "all" || log.kind === state.logFilter);
+        $("workspaceBody").innerHTML = `
+          <div class="flex flex-wrap gap-2 mb-3">${kinds.map((kind) => `<button class="ghost ${state.logFilter === kind ? "primary" : ""}" data-filter="${kind}">${kind}</button>`).join("")}</div>
+          <div class="space-y-2">${rows.map((log) => `
+            <div class="card px-3 py-2 flex items-center justify-between gap-2">
+              <div><div class="text-xs text-mute mono">${log.t} · ${log.kind}</div><div class="text-sm">${log.text}</div></div>
+              <span class="text-xs text-mute">${log.ms} ms</span>
+            </div>`).join("")}</div>`;
+      }
+      icons();
+    }
+
+    function renderAll() {
+      renderThreads();
+      renderContext();
+      renderChat();
+      renderChips();
+      renderWorkspace();
+      icons();
+    }
+
+    function addLog(kind, text, ms) {
+      const now = new Date();
+      const stamp = now.toTimeString().slice(0, 8);
+      state.logs.unshift({ t: stamp, kind, text, ms });
+    }
+
+    async function simulateTurn(text) {
+      state.generating = true;
+      state.stopRequested = false;
+      $("sendBtn").classList.add("hidden");
+      $("stopBtn").classList.remove("hidden");
+      renderChat();
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const steps = [
+        async () => { $("genStatus") && ($("genStatus").textContent = "Pianificazione..."); addLog("plan", "Nuovo piano per: " + text, 32); },
+        async () => { $("genStatus") && ($("genStatus").textContent = "Chiamata tool search_files..."); addLog("tool", "search_files in esecuzione", 91); },
+        async () => {
+          state.artifact = {
+            title: "Nota operativa",
+            html: `<article class="md"><h2 class="text-xl font-semibold mb-2">Risposta generata</h2><p>Ho preso in carico: <strong>${text.replace(/</g, "&lt;")}</strong></p><p>Ho aggiornato piano, log e anteprima del workspace.</p></article>`
+          };
+          state.tab = "preview";
+          renderWorkspace();
+        }
+      ];
+      for (const step of steps) {
+        if (state.stopRequested) break;
+        await wait(700);
+        await step();
+        renderChat();
+      }
+      if (!state.stopRequested) {
+        state.messages.push({
+          role: "assistant",
+          text: "Ho completato il passaggio simulato e aggiornato il workspace.",
+          plan: [
+            { label: "Interpretare la richiesta", status: "done" },
+            { label: "Invocare search_files", status: "done" },
+            { label: "Aggiornare artifact e log", status: "done" }
+          ],
+          tools: [
+            { name: "search_files", params: `{ "query": ${JSON.stringify(text)} }`, ms: 91, open: true, result: "Nessun conflitto nuovo, workspace aggiornato" }
+          ],
+          metrics: [
+            { label: "Step", value: "3" },
+            { label: "Tool", value: "1" },
+            { label: "Esito", value: "OK" }
+          ]
+        });
+        addLog("sys", "Turno completato", 210);
+      } else {
+        state.messages.push({ role: "assistant", text: "Generazione interrotta." });
+        addLog("sys", "Generazione fermata dall'utente", 0);
+      }
+      state.generating = false;
+      $("sendBtn").classList.remove("hidden");
+      $("stopBtn").classList.add("hidden");
+      renderAll();
+    }
+
+    function currentApproval() {
+      return [...state.messages].reverse().find((msg) => msg.approval)?.approval;
+    }
+
+    demoSession();
+    renderAll();
+
+    $("composer").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = $("prompt").value.trim();
+      if (!text || state.generating) return;
+      const payload = [...state.chips, text].join(" ");
+      state.messages.push({ role: "user", text: payload });
+      $("prompt").value = "";
+      state.chips = [];
+      renderAll();
+      simulateTurn(payload);
+    });
+    $("prompt").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        $("composer").requestSubmit();
+      }
+    });
+    $("prompt").addEventListener("input", () => {
+      $("prompt").style.height = "auto";
+      $("prompt").style.height = Math.min($("prompt").scrollHeight, 160) + "px";
+    });
+    $("stopBtn").addEventListener("click", () => { state.stopRequested = true; });
+    $("autoApprove").addEventListener("change", () => {
+      $("approveLabel").textContent = $("autoApprove").checked ? "Auto-approva" : "Chiedi conferma";
+      toast($("autoApprove").checked ? "Auto-approva attivo" : "Conferma manuale attiva");
+    });
+    document.querySelectorAll("[data-chip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!state.chips.includes(btn.dataset.chip)) state.chips.push(btn.dataset.chip);
+        renderChips();
+      });
+    });
+    $("chipRow").addEventListener("click", (event) => {
+      const idx = event.target.dataset.removeChip;
+      if (idx == null) return;
+      state.chips.splice(Number(idx), 1);
+      renderChips();
+    });
+    $("newSession").addEventListener("click", () => {
+      state.threads.unshift({ id: "t" + Date.now(), title: "Nuova sessione", status: "wait" });
+      state.messages = [{ role: "assistant", text: "Sessione vuota. Dimmi cosa vuoi costruire." }];
+      $("sessionTitle").textContent = "Nuova sessione";
+      $("sessionMeta").textContent = "Chat · pronta";
+      $("sessionStatus").className = "tag wait";
+      $("sessionStatus").textContent = "In attesa";
+      renderAll();
+      toast("Nuova sessione creata");
+    });
+    $("threadList").addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-thread]");
+      if (!btn) return;
+      const thread = state.threads.find((item) => item.id === btn.dataset.thread);
+      if (!thread) return;
+      $("sessionTitle").textContent = thread.title;
+      $("sessionStatus").className = "tag " + thread.status;
+      $("sessionStatus").textContent = statusLabel(thread.status);
+      if (thread.id === "t1") demoSession();
+      else state.messages = [{ role: "assistant", text: "Sessione archiviata: " + thread.title }];
+      renderAll();
+    });
+    $("toolList").addEventListener("change", (event) => {
+      const tool = state.tools.find((item) => item.id === event.target.dataset.tool);
+      if (!tool) return;
+      tool.on = event.target.checked;
+      toast((tool.on ? "Attivato " : "Disattivato ") + tool.name);
+    });
+    $("chatLog").addEventListener("click", (event) => {
+      const toggle = event.target.closest("[data-toggle]");
+      if (toggle) {
+        const body = toggle.parentElement.querySelector(":scope > div");
+        if (body) body.classList.toggle("hidden");
+        return;
+      }
+      const option = event.target.dataset.option;
+      if (option) {
+        toast("Opzione selezionata: " + option);
+        return;
+      }
+      const action = event.target.dataset.approve;
+      if (!action) return;
+      const approval = currentApproval();
+      if (!approval || approval.status !== "pending") return;
+      if (action === "ok") {
+        approval.status = "approved";
+        $("sessionStatus").className = "tag done";
+        $("sessionStatus").textContent = "Completato";
+        $("sessionMeta").textContent = "Agente · modifica approvata";
+        const current = state.threads.find((thread) => thread.id === "t1");
+        if (current) current.status = "done";
+        toast("Azione approvata");
+      } else if (action === "no") {
+        approval.status = "rejected";
+        toast("Azione rifiutata");
+      } else {
+        const next = prompt("Modifica l'azione", approval.title);
+        if (next) {
+          approval.title = next;
+          approval.status = "edited";
+          toast("Azione modificata");
+        }
+      }
+      renderChat();
+    });
+    document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => {
+      state.tab = btn.dataset.tab;
+      renderWorkspace();
+    }));
+    $("workspaceBody").addEventListener("click", async (event) => {
+      if (event.target.id === "copyArtifact") {
+        await navigator.clipboard.writeText(state.artifact.title);
+        toast("Artifact copiato");
+      }
+      if (event.target.id === "exportArtifact") {
+        const blob = new Blob([state.artifact.title + "\n\n" + $("workspaceBody").innerText], { type: "text/plain" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "artifact.txt";
+        a.click();
+        URL.revokeObjectURL(url);
+        toast("Artifact esportato");
+      }
+      if (event.target.id === "fullArtifact") {
+        $("fullscreenBody").innerHTML = state.artifact.html;
+        $("fullscreen").classList.add("open");
+      }
+      const filter = event.target.dataset.filter;
+      if (filter) {
+        state.logFilter = filter;
+        renderWorkspace();
+      }
+      const diffAction = event.target.dataset.diff;
+      if (diffAction) {
+        const diff = state.diffs[Number(event.target.dataset.index)];
+        diff.status = diffAction === "accept" ? "accepted" : "rolled";
+        toast(diffAction === "accept" ? "Modifica accettata: " + diff.file : "Rollback eseguito: " + diff.file);
+        renderWorkspace();
+      }
+    });
+    $("closeFull").addEventListener("click", () => $("fullscreen").classList.remove("open"));
+
+    function bindResize(handle, side) {
+      handle.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        const startX = event.clientX;
+        const styles = getComputedStyle(document.documentElement);
+        const start = parseInt(styles.getPropertyValue(side === "left" ? "--left" : "--right"), 10);
+        const move = (ev) => {
+          const delta = ev.clientX - startX;
+          const next = side === "left" ? start + delta : start - delta;
+          document.documentElement.style.setProperty(side === "left" ? "--left" : "--right", Math.max(220, Math.min(560, next)) + "px");
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", move);
+          window.removeEventListener("mouseup", up);
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      });
+    }
+    bindResize($("resizeLeft"), "left");
+    bindResize($("resizeRight"), "right");
+
+    function setDrawer(which) {
+      $("sidebar").classList.toggle("open", which === "left");
+      $("workspace").classList.toggle("open", which === "right");
+      $("backdrop").classList.toggle("open", which === "left" || which === "right");
+      document.querySelectorAll("[data-mobile]").forEach((btn) => btn.classList.toggle("active", (which === "left" && btn.dataset.mobile === "left") || (which === "right" && btn.dataset.mobile === "right") || (!which && btn.dataset.mobile === "chat")));
+    }
+    $("openLeft").addEventListener("click", () => setDrawer("left"));
+    $("openRight").addEventListener("click", () => setDrawer("right"));
+    $("backdrop").addEventListener("click", () => setDrawer(null));
+    document.querySelectorAll("[data-mobile]").forEach((btn) => btn.addEventListener("click", () => {
+      setDrawer(btn.dataset.mobile === "chat" ? null : btn.dataset.mobile === "left" ? "left" : "right");
+    }));
+    $("collapseLeft").addEventListener("click", () => $("app").classList.add("left-collapsed"));
+    $("collapseRight").addEventListener("click", () => $("app").classList.add("right-collapsed"));
+    $("toggleLeftDesk").addEventListener("click", () => $("app").classList.toggle("left-collapsed"));
+    $("toggleRightDesk").addEventListener("click", () => $("app").classList.toggle("right-collapsed"));
+  </script>
+</body>
+</html>

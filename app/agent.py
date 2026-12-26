@@ -14,13 +14,15 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 
-from . import tools
+from . import storage, tools
 from .paths import BASE_DIR
 
 ROOT = BASE_DIR
@@ -39,10 +41,12 @@ PLACEHOLDER_KEYS = {
 
 FAST_PATH_TOOLS = {
     "list_calendar_events",
-    "summarize_unread_emails",
     "list_notes",
     "list_reminders",
 }
+MAX_TOOL_ROUNDS = 4
+CHAT_HISTORY_LIMIT = 24
+GEMINI_CALL_TIMEOUT = 8.0
 
 FAST_PATH_TEXT_COMMANDS = {
     "aiuto",
@@ -89,41 +93,45 @@ def handle(message: str) -> dict[str, Any]:
     if not text:
         raise ValueError("Scrivi un messaggio")
 
-    mode = "local"
-    notice = ""
-    calls: list[dict[str, Any]] = []
-    prose = ""
+    storage.append_chat_message("user", text)
+    result = _handle_turn(text)
+    storage.append_chat_message("assistant", result["reply"])
+    return result
 
-    local_decision = local_decide(text)
-    if _is_fast_path(text, local_decision):
+
+def _handle_turn(message: str) -> dict[str, Any]:
+    local_decision = local_decide(message)
+    status = llm_status()
+    llm_on = status["mode"] == "llm"
+
+    if _is_fast_path(message, local_decision, llm_on=llm_on):
         if local_decision["kind"] == "text":
             return {"reply": local_decision["text"], "mode": "local", "tool": None, "pending_action": None}
         calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
         return _execute(calls, "", "local", "")
 
-    status = llm_status()
-    if status["mode"] == "llm":
+    notice = ""
+    if llm_on:
         try:
-            calls, prose = cloud_decide(text)
-            mode = "llm"
+            return _run_llm_loop(message)
         except Exception as exc:
             notice = f"LLM non raggiungibile ({exc}). Uso il parser locale."
-            calls, prose = [], ""
 
-    if mode == "local":
-        if local_decision["kind"] == "text":
-            reply = local_decision["text"]
-            if notice:
-                reply = notice + "\n\n" + reply
-            return {"reply": reply, "mode": "local", "tool": None, "pending_action": None}
-        calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
-
-    return _execute(calls, prose, mode, notice)
+    if local_decision["kind"] == "text":
+        reply = local_decision["text"]
+        if notice:
+            reply = notice + "\n\n" + reply
+        return {"reply": reply, "mode": "local", "tool": None, "pending_action": None}
+    calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
+    return _execute(calls, "", "local", notice)
 
 
-def _is_fast_path(message: str, decision: dict[str, Any]) -> bool:
+def _is_fast_path(message: str, decision: dict[str, Any], llm_on: bool = False) -> bool:
     if decision["kind"] == "tool":
-        return decision["name"] in FAST_PATH_TOOLS
+        name = decision["name"]
+        if name in FAST_PATH_TOOLS:
+            return True
+        return name == "summarize_unread_emails" and not llm_on
     if decision["kind"] == "text":
         normalized = _normalize(message)
         return (
@@ -132,6 +140,55 @@ def _is_fast_path(message: str, decision: dict[str, Any]) -> bool:
             or normalized.startswith("che cosa sai fare")
         )
     return False
+
+
+def _history_transcript() -> list[dict[str, Any]]:
+    return [
+        {"role": item["role"], "content": item["content"]}
+        for item in storage.list_chat_messages(CHAT_HISTORY_LIMIT)
+    ]
+
+
+def _run_llm_loop(message: str) -> dict[str, Any]:
+    transcript = _history_transcript()
+    last_tool: str | None = None
+    formatted_fallback = ""
+
+    for _round in range(MAX_TOOL_ROUNDS):
+        calls, prose = cloud_decide(message, transcript)
+        if not calls:
+            reply = prose.strip() or formatted_fallback or "Non ho azioni da eseguire."
+            return {"reply": reply, "mode": "llm", "tool": last_tool, "pending_action": None}
+
+        outcome = _run_tool_calls(calls)
+        last_tool = outcome["tool"]
+        formatted_fallback = outcome["formatted"]
+        if outcome["pending_action"] is not None:
+            return {
+                "reply": outcome["formatted"],
+                "mode": "llm",
+                "tool": last_tool,
+                "pending_action": outcome["pending_action"],
+            }
+
+        transcript.append(
+            {
+                "role": "assistant",
+                "content": prose,
+                "tool_calls": outcome["calls"],
+            }
+        )
+        transcript.extend(outcome["tool_messages"])
+
+    calls, prose = cloud_decide(message, transcript)
+    if not calls and prose.strip():
+        return {"reply": prose.strip(), "mode": "llm", "tool": last_tool, "pending_action": None}
+    return {
+        "reply": formatted_fallback or "Ho raggiunto il limite di passaggi sugli strumenti.",
+        "mode": "llm",
+        "tool": last_tool,
+        "pending_action": None,
+    }
 
 
 def local_decide(message: str) -> dict[str, Any]:
@@ -226,21 +283,25 @@ def local_decide(message: str) -> dict[str, Any]:
     }
 
 
-def cloud_decide(message: str) -> tuple[list[dict[str, Any]], str]:
+def cloud_decide(
+    message: str,
+    transcript: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     """Chiama il provider configurato e restituisce (tool_calls, testo).
 
     Punto di innesto del function calling: il resto dell'app non dipende
     dal provider. Un tool call sensibile viene intercettato da `_execute`.
     """
+    turns = transcript or [{"role": "user", "content": message}]
     provider, api_key, model = _provider_config()
     if not provider or not api_key:
         raise RuntimeError("LLM non configurato")
     if provider == "openai":
-        return _decide_openai(message, api_key, model)
+        return _decide_openai(turns, api_key, model)
     if provider == "gemini":
-        return _decide_gemini(message, api_key, model)
+        return _decide_gemini(turns, api_key, model)
     if provider == "anthropic":
-        return _decide_anthropic(message, api_key, model)
+        return _decide_anthropic(turns, api_key, model)
     raise RuntimeError(f"Provider sconosciuto: {provider}")
 
 
@@ -256,46 +317,80 @@ def _execute(
             reply = notice + "\n\n" + reply
         return {"reply": reply, "mode": mode, "tool": None, "pending_action": None}
 
-    parts: list[str] = []
-    pending: dict[str, Any] | None = None
-    last_tool: str | None = None
-    sensitive_called = False
-
-    for call in calls:
-        name = str(call.get("name") or "")
-        args = call.get("arguments") or {}
-        if not isinstance(args, dict):
-            args = {}
-        last_tool = name
-        if not tools.is_known(name):
-            parts.append(f"Strumento sconosciuto: {name}")
-            continue
-        assumed = bool(args.pop("_assumed_due", False))
-        try:
-            if tools.is_sensitive(name):
-                pending = tools.queue_sensitive(name, args)
-                sensitive_called = True
-                parts.append(_format_pending(pending))
-            else:
-                result = tools.run_safe(name, args)
-                parts.append(_format_result(name, result, assumed_due=assumed))
-        except ValueError as exc:
-            parts.append(str(exc))
-
-    if sensitive_called:
-        # Il testo del modello non deve affermare che l'azione sia già avvenuta.
-        reply = "\n\n".join(parts)
-    else:
-        reply = "\n\n".join(part for part in parts if part)
-        if prose.strip() and not reply:
-            reply = prose.strip()
+    outcome = _run_tool_calls(calls)
+    reply = outcome["formatted"]
+    if outcome["pending_action"] is None and prose.strip() and not reply:
+        reply = prose.strip()
     if notice:
         reply = notice + "\n\n" + reply
     return {
         "reply": reply,
         "mode": mode,
+        "tool": outcome["tool"],
+        "pending_action": outcome["pending_action"],
+    }
+
+
+def _run_tool_calls(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    parts: list[str] = []
+    pending: dict[str, Any] | None = None
+    last_tool: str | None = None
+    executed_calls: list[dict[str, Any]] = []
+    tool_messages: list[dict[str, Any]] = []
+
+    for index, call in enumerate(calls, start=1):
+        name = str(call.get("name") or "")
+        args = dict(call.get("arguments") or {})
+        if not isinstance(args, dict):
+            args = {}
+        call_id = str(call.get("id") or f"call_{index}")
+        last_tool = name
+        executed_calls.append({"id": call_id, "name": name, "arguments": args})
+        if not tools.is_known(name):
+            error = f"Strumento sconosciuto: {name}"
+            parts.append(error)
+            tool_messages.append({"role": "tool", "name": name, "call_id": call_id, "content": error})
+            continue
+        assumed = bool(args.pop("_assumed_due", False))
+        try:
+            if tools.is_sensitive(name):
+                pending = tools.queue_sensitive(name, args)
+                parts.append(_format_pending(pending))
+                tool_messages.append(
+                    {
+                        "role": "tool",
+                        "name": name,
+                        "call_id": call_id,
+                        "content": json.dumps(
+                            {"status": "pending_confirmation", "summary": pending["summary"]},
+                            ensure_ascii=False,
+                        ),
+                    }
+                )
+            else:
+                result = tools.run_safe(name, args)
+                formatted = _format_result(name, result, assumed_due=assumed)
+                parts.append(formatted)
+                tool_messages.append(
+                    {
+                        "role": "tool",
+                        "name": name,
+                        "call_id": call_id,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
+        except ValueError as exc:
+            parts.append(str(exc))
+            tool_messages.append(
+                {"role": "tool", "name": name, "call_id": call_id, "content": str(exc)}
+            )
+
+    return {
+        "formatted": "\n\n".join(part for part in parts if part),
         "tool": last_tool,
         "pending_action": _public_pending(pending),
+        "calls": executed_calls,
+        "tool_messages": tool_messages,
     }
 
 
@@ -431,20 +526,58 @@ def _system_prompt() -> str:
         "Sei J.A.R.V.I.S., assistente personale di produttività. "
         "Rispondi in italiano, in modo breve. "
         "Usa gli strumenti per calendario, email, note e promemoria: non inventare dati. "
+        "Dopo i risultati degli strumenti, rispondi usando quei dati: riassumi, collega e "
+        "fai riferimento ai turni precedenti della conversazione. "
         "Per send_email e delete_file chiama lo strumento, ma non dire mai che l'azione "
         "è già stata eseguita: un umano deve confermarla."
     )
 
 
-def _decide_openai(message: str, api_key: str, model: str) -> tuple[list[dict[str, Any]], str]:
+def _openai_messages(transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{"role": "system", "content": _system_prompt()}]
+    for item in transcript:
+        role = item.get("role")
+        if role in {"user", "assistant"} and not item.get("tool_calls"):
+            messages.append({"role": role, "content": item.get("content") or ""})
+        elif role == "assistant" and item.get("tool_calls"):
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": item.get("content") or "",
+                    "tool_calls": [
+                        {
+                            "id": call.get("id") or f"call_{index}",
+                            "type": "function",
+                            "function": {
+                                "name": call.get("name") or "",
+                                "arguments": json.dumps(call.get("arguments") or {}, ensure_ascii=False),
+                            },
+                        }
+                        for index, call in enumerate(item.get("tool_calls") or [], start=1)
+                    ],
+                }
+            )
+        elif role == "tool":
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": item.get("call_id") or item.get("name") or "call",
+                    "content": item.get("content") or "",
+                }
+            )
+    return messages
+
+
+def _decide_openai(
+    transcript: list[dict[str, Any]],
+    api_key: str,
+    model: str,
+) -> tuple[list[dict[str, Any]], str]:
     base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
     body = {
         "model": model,
         "temperature": 0.2,
-        "messages": [
-            {"role": "system", "content": _system_prompt()},
-            {"role": "user", "content": message},
-        ],
+        "messages": _openai_messages(transcript),
         "tools": [
             {
                 "type": "function",
@@ -469,6 +602,7 @@ def _decide_openai(message: str, api_key: str, model: str) -> tuple[list[dict[st
         function = tool_call.get("function") or {}
         calls.append(
             {
+                "id": tool_call.get("id") or "",
                 "name": function.get("name", ""),
                 "arguments": _load_args(function.get("arguments")),
             }
@@ -478,11 +612,7 @@ def _decide_openai(message: str, api_key: str, model: str) -> tuple[list[dict[st
 
 _TRANSIENT_GEMINI_MARKERS = (
     "503",
-    "429",
     "service unavailable",
-    "resource_exhausted",
-    "timeout",
-    "timed out",
 )
 
 
@@ -498,13 +628,94 @@ def _get_gemini_client(api_key: str) -> Any:
     if _gemini_client_cache is not None and _gemini_client_cache[0] == api_key:
         return _gemini_client_cache[1]
     from google import genai
+    from google.genai import types
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=30000,
+            retry_options=types.HttpRetryOptions(
+                attempts=2,
+                initial_delay=1.0,
+                max_delay=3.0,
+                http_status_codes=[408, 429, 500, 502, 503, 504],
+            ),
+        ),
+    )
     _gemini_client_cache = (api_key, client)
     return client
 
 
-def _decide_gemini(message: str, api_key: str, model: str) -> tuple[list[dict[str, Any]], str]:
+def _gemini_input(transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = []
+    for item in transcript:
+        role = item.get("role")
+        if role == "user":
+            steps.append(
+                {
+                    "type": "user_input",
+                    "content": [{"type": "text", "text": item.get("content") or ""}],
+                }
+            )
+        elif role == "assistant" and item.get("tool_calls"):
+            for call in item.get("tool_calls") or []:
+                steps.append(
+                    {
+                        "type": "function_call",
+                        "id": call.get("id") or call.get("name") or "call",
+                        "name": call.get("name") or "",
+                        "arguments": call.get("arguments") or {},
+                    }
+                )
+        elif role == "assistant":
+            steps.append(
+                {
+                    "type": "model_output",
+                    "content": [{"type": "text", "text": item.get("content") or ""}],
+                }
+            )
+        elif role == "tool":
+            steps.append(
+                {
+                    "type": "function_result",
+                    "name": item.get("name") or "",
+                    "call_id": item.get("call_id") or item.get("name") or "call",
+                    "result": [{"type": "text", "text": item.get("content") or ""}],
+                }
+            )
+    return steps
+
+
+def _create_gemini_interaction(
+    client: Any,
+    *,
+    model: str,
+    gemini_input: list[dict[str, Any]],
+    gemini_tools: list[dict[str, Any]],
+) -> Any:
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(
+        client.interactions.create,
+        model=model,
+        input=gemini_input,
+        system_instruction=_system_prompt(),
+        tools=gemini_tools,
+        store=False,
+        timeout=30.0,
+    )
+    try:
+        return future.result(timeout=GEMINI_CALL_TIMEOUT)
+    except FuturesTimeout as exc:
+        raise RuntimeError("timeout Gemini") from exc
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _decide_gemini(
+    transcript: list[dict[str, Any]],
+    api_key: str,
+    model: str,
+) -> tuple[list[dict[str, Any]], str]:
     client = _get_gemini_client(api_key)
     gemini_tools = [
         {
@@ -517,17 +728,20 @@ def _decide_gemini(message: str, api_key: str, model: str) -> tuple[list[dict[st
     ]
     delays = (1.5, 3.0)
     interaction = None
+    gemini_input = _gemini_input(transcript)
     for attempt in range(len(delays) + 1):
         try:
-            interaction = client.interactions.create(
+            interaction = _create_gemini_interaction(
+                client,
                 model=model,
-                input=message,
-                system_instruction=_system_prompt(),
-                tools=gemini_tools,
-                store=False,
+                gemini_input=gemini_input,
+                gemini_tools=gemini_tools,
             )
             break
         except Exception as exc:
+            detail = f"{type(exc).__name__} {exc}".lower()
+            if "timeout gemini" in detail or "429" in detail or "too_many_requests" in detail:
+                raise
             if attempt >= len(delays) or not _is_transient_gemini_error(exc):
                 raise
             time.sleep(delays[attempt])
@@ -537,6 +751,7 @@ def _decide_gemini(message: str, api_key: str, model: str) -> tuple[list[dict[st
             raw_args = getattr(step, "arguments", None)
             calls.append(
                 {
+                    "id": getattr(step, "id", "") or "",
                     "name": getattr(step, "name", "") or "",
                     "arguments": dict(raw_args) if isinstance(raw_args, dict) else _load_args(raw_args),
                 }
@@ -545,13 +760,61 @@ def _decide_gemini(message: str, api_key: str, model: str) -> tuple[list[dict[st
     return calls, prose
 
 
-def _decide_anthropic(message: str, api_key: str, model: str) -> tuple[list[dict[str, Any]], str]:
+def _anthropic_messages(transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    pending_tool_results: list[dict[str, Any]] = []
+
+    def flush_tools() -> None:
+        nonlocal pending_tool_results
+        if pending_tool_results:
+            messages.append({"role": "user", "content": pending_tool_results})
+            pending_tool_results = []
+
+    for item in transcript:
+        role = item.get("role")
+        if role == "tool":
+            pending_tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": item.get("call_id") or item.get("name") or "call",
+                    "content": item.get("content") or "",
+                }
+            )
+            continue
+        flush_tools()
+        if role == "user":
+            messages.append({"role": "user", "content": item.get("content") or ""})
+        elif role == "assistant" and item.get("tool_calls"):
+            content: list[dict[str, Any]] = []
+            if item.get("content"):
+                content.append({"type": "text", "text": item["content"]})
+            for call in item.get("tool_calls") or []:
+                content.append(
+                    {
+                        "type": "tool_use",
+                        "id": call.get("id") or call.get("name") or "call",
+                        "name": call.get("name") or "",
+                        "input": call.get("arguments") or {},
+                    }
+                )
+            messages.append({"role": "assistant", "content": content})
+        elif role == "assistant":
+            messages.append({"role": "assistant", "content": item.get("content") or ""})
+    flush_tools()
+    return messages
+
+
+def _decide_anthropic(
+    transcript: list[dict[str, Any]],
+    api_key: str,
+    model: str,
+) -> tuple[list[dict[str, Any]], str]:
     body = {
         "model": model,
         "max_tokens": 800,
         "temperature": 0.2,
         "system": _system_prompt(),
-        "messages": [{"role": "user", "content": message}],
+        "messages": _anthropic_messages(transcript),
         "tools": [
             {
                 "name": spec["name"],
@@ -574,7 +837,13 @@ def _decide_anthropic(message: str, api_key: str, model: str) -> tuple[list[dict
     texts = []
     for block in payload.get("content") or []:
         if block.get("type") == "tool_use":
-            calls.append({"name": block.get("name", ""), "arguments": block.get("input") or {}})
+            calls.append(
+                {
+                    "id": block.get("id") or "",
+                    "name": block.get("name", ""),
+                    "arguments": block.get("input") or {},
+                }
+            )
         elif block.get("type") == "text" and block.get("text"):
             texts.append(block["text"])
     return calls, "\n".join(texts).strip()

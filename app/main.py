@@ -64,6 +64,11 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.ico")
+
+
 @app.get("/api/health")
 def health() -> dict:
     status = agent.llm_status()
@@ -74,6 +79,11 @@ def health() -> dict:
         "model": status["model"],
         "db": str(storage.DB_PATH),
     }
+
+
+@app.get("/api/chat/history")
+def chat_history() -> dict:
+    return {"messages": storage.list_chat_messages()}
 
 
 @app.post("/api/chat", response_model=ChatOut)
