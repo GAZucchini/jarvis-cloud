@@ -16,10 +16,11 @@ import urllib.error
 import urllib.request
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-from . import tools
+from . import storage, tools
 from .paths import BASE_DIR
 
 ROOT = BASE_DIR
@@ -53,8 +54,31 @@ FAST_PATH_TEXT_COMMANDS = {
 }
 
 _gemini_client_cache: tuple[str, Any] | None = None
+_model_catalog_cache: tuple[float, list[dict[str, Any]]] | None = None
 
 DEFAULT_GEMINI_MODEL = "gemini-helium"
+PARSER_MODEL_ID = "local:parser"
+SELECTED_MODEL_KEY = "selected_model"
+MODEL_CATALOG_TTL = 20.0
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CLOUD_FALLBACK_MODELS = {
+    "gemini": ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+    "openai": ["gpt-4o-mini", "gpt-4o"],
+    "anthropic": ["claude-3-5-haiku-latest", "claude-sonnet-4-0"],
+}
+GEMINI_SKIP_MARKERS = (
+    "live",
+    "image",
+    "tts",
+    "embed",
+    "imagen",
+    "nano-banana",
+    "transcribe",
+    "robotics",
+    "decision",
+    "computer-use",
+    "omni",
+)
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?\b")
@@ -75,11 +99,23 @@ Invio email e cancellazione file restano in attesa finché non premi Conferma. C
 
 
 def llm_status() -> dict[str, Any]:
-    provider, key, model = _provider_config()
+    choice = resolve_selection()
+    if choice["id"] == PARSER_MODEL_ID:
+        return {
+            "mode": "local",
+            "provider": None,
+            "model": None,
+            "selected": choice["id"],
+            "label": choice["label"],
+            "group": "local",
+        }
     return {
-        "mode": "llm" if provider and key else "local",
-        "provider": provider or None,
-        "model": model or None,
+        "mode": "llm",
+        "provider": choice["provider"],
+        "model": choice["model"],
+        "selected": choice["id"],
+        "label": choice["label"],
+        "group": choice["group"],
     }
 
 
@@ -231,16 +267,23 @@ def cloud_decide(message: str) -> tuple[list[dict[str, Any]], str]:
     Punto di innesto del function calling: il resto dell'app non dipende
     dal provider. Un tool call sensibile viene intercettato da `_execute`.
     """
-    provider, api_key, model = _provider_config()
-    if not provider or not api_key:
+    choice = resolve_selection()
+    if choice["id"] == PARSER_MODEL_ID:
         raise RuntimeError("LLM non configurato")
-    if provider == "openai":
-        return _decide_openai(message, api_key, model)
-    if provider == "gemini":
-        return _decide_gemini(message, api_key, model)
-    if provider == "anthropic":
-        return _decide_anthropic(message, api_key, model)
-    raise RuntimeError(f"Provider sconosciuto: {provider}")
+    if choice["provider"] == "ollama":
+        return _decide_openai(message, "ollama", choice["model"], base=_ollama_openai_base())
+    if choice["provider"] == "compat":
+        return _decide_openai(message, "local", choice["model"], base=_compat_openai_base())
+    api_key = _provider_key(choice["provider"])
+    if not api_key:
+        raise RuntimeError("LLM non configurato")
+    if choice["provider"] == "openai":
+        return _decide_openai(message, api_key, choice["model"])
+    if choice["provider"] == "gemini":
+        return _decide_gemini(message, api_key, choice["model"])
+    if choice["provider"] == "anthropic":
+        return _decide_anthropic(message, api_key, choice["model"])
+    raise RuntimeError(f"Provider sconosciuto: {choice['provider']}")
 
 
 def _execute(
@@ -398,6 +441,270 @@ def _format_reminders(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def list_models(*, refresh: bool = False) -> dict[str, Any]:
+    models = _catalog(refresh=refresh)
+    selected = resolve_selection(models)
+    return {"selected": selected["id"], "models": models}
+
+
+def select_model(model_id: str) -> dict[str, Any]:
+    wanted = (model_id or "").strip()
+    models = _catalog(refresh=True)
+    match = next((item for item in models if item["id"] == wanted), None)
+    if match is None or not match.get("available", True):
+        raise ValueError("Modello non disponibile")
+    storage.set_setting(SELECTED_MODEL_KEY, match["id"])
+    _invalidate_catalog()
+    return list_models()
+
+
+def resolve_selection(models: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    catalog = models if models is not None else _catalog()
+    saved = storage.get_setting(SELECTED_MODEL_KEY)
+    if saved:
+        match = next(
+            (item for item in catalog if item["id"] == saved and item.get("available", True)),
+            None,
+        )
+        if match is not None:
+            return match
+    default_id = _default_model_id(catalog)
+    return next(item for item in catalog if item["id"] == default_id)
+
+
+def _default_model_id(catalog: list[dict[str, Any]]) -> str:
+    provider, key, model = _provider_config()
+    if provider and key:
+        candidate = f"cloud:{provider}:{model}"
+        if any(item["id"] == candidate for item in catalog):
+            return candidate
+    return PARSER_MODEL_ID
+
+
+def _catalog(*, refresh: bool = False) -> list[dict[str, Any]]:
+    global _model_catalog_cache
+    now = time.monotonic()
+    if (
+        not refresh
+        and _model_catalog_cache is not None
+        and now - _model_catalog_cache[0] < MODEL_CATALOG_TTL
+    ):
+        return _model_catalog_cache[1]
+    models = [_model_entry(PARSER_MODEL_ID, "Parser locale", "local", "parser", "parser")]
+    for name in _probe_ollama_models():
+        models.append(_model_entry(f"local:ollama:{name}", f"Ollama · {name}", "local", "ollama", name))
+    for name in _probe_compat_models():
+        models.append(
+            _model_entry(f"local:compat:{name}", f"Locale · {name}", "local", "compat", name)
+        )
+    for provider, env_name in (
+        ("gemini", "GEMINI_API_KEY"),
+        ("openai", "OPENAI_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
+    ):
+        key = _clean_key(os.getenv(env_name, ""))
+        configured = _configured_cloud_model(provider)
+        if key:
+            names = _list_cloud_models(provider, key)
+            if configured and configured not in names:
+                names = [configured, *names]
+            available = True
+        else:
+            names = [configured] if configured else list(CLOUD_FALLBACK_MODELS.get(provider, []))
+            available = False
+        for name in names:
+            label = f"{_provider_label(provider)} · {name}"
+            if not available:
+                label += " (chiave mancante)"
+            models.append(
+                _model_entry(
+                    f"cloud:{provider}:{name}",
+                    label,
+                    "cloud",
+                    provider,
+                    name,
+                    available=available,
+                )
+            )
+    _model_catalog_cache = (now, models)
+    return models
+
+
+def _invalidate_catalog() -> None:
+    global _model_catalog_cache
+    _model_catalog_cache = None
+
+
+def _model_entry(
+    model_id: str,
+    label: str,
+    group: str,
+    provider: str,
+    model: str,
+    *,
+    available: bool = True,
+) -> dict[str, Any]:
+    return {
+        "id": model_id,
+        "label": label,
+        "group": group,
+        "provider": provider,
+        "model": model,
+        "available": available,
+    }
+
+
+def _provider_label(provider: str) -> str:
+    return {"gemini": "Gemini", "openai": "OpenAI", "anthropic": "Anthropic"}.get(provider, provider)
+
+
+def _configured_cloud_model(provider: str) -> str:
+    defaults = {
+        "gemini": os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL,
+        "openai": os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini",
+        "anthropic": os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest").strip()
+        or "claude-3-5-haiku-latest",
+    }
+    return defaults.get(provider, "")
+
+
+def _provider_key(provider: str) -> str:
+    env_name = {
+        "gemini": "GEMINI_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+    }.get(provider, "")
+    return _clean_key(os.getenv(env_name, "")) if env_name else ""
+
+
+def _probe_ollama_models() -> list[str]:
+    base = _ollama_base()
+    if not base:
+        return []
+    try:
+        payload = _get_json(f"{base}/api/tags", timeout=0.6)
+    except Exception:
+        return []
+    names: list[str] = []
+    for item in payload.get("models") or []:
+        name = str(item.get("name") or item.get("model") or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _probe_compat_models() -> list[str]:
+    base = _compat_openai_base()
+    if not base:
+        return []
+    try:
+        payload = _get_json(f"{base}/models", timeout=0.6)
+    except Exception:
+        return []
+    names: list[str] = []
+    for item in payload.get("data") or []:
+        name = str(item.get("id") or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _list_cloud_models(provider: str, api_key: str) -> list[str]:
+    try:
+        if provider == "gemini":
+            names = _list_gemini_models(api_key)
+        elif provider == "openai":
+            names = _list_openai_models(api_key)
+        elif provider == "anthropic":
+            names = _list_anthropic_models(api_key)
+        else:
+            names = []
+    except Exception:
+        names = []
+    fallback = list(CLOUD_FALLBACK_MODELS.get(provider, []))
+    merged: list[str] = []
+    for name in names or fallback:
+        if name and name not in merged:
+            merged.append(name)
+    return merged[:24]
+
+
+def _list_gemini_models(api_key: str) -> list[str]:
+    client = _get_gemini_client(api_key)
+    names: list[str] = []
+    for model in client.models.list():
+        raw = str(getattr(model, "name", "") or "")
+        name = raw.split("/")[-1].strip()
+        if name and _is_chat_gemini_model(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def _is_chat_gemini_model(name: str) -> bool:
+    lowered = name.lower()
+    return not any(marker in lowered for marker in GEMINI_SKIP_MARKERS)
+
+
+def _list_openai_models(api_key: str) -> list[str]:
+    base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+    payload = _get_json(
+        f"{base}/models",
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=2.0,
+    )
+    names: list[str] = []
+    preferred: list[str] = []
+    for item in payload.get("data") or []:
+        name = str(item.get("id") or "").strip()
+        if not name:
+            continue
+        lowered = name.lower()
+        if any(token in lowered for token in ("gpt", "o1", "o3", "o4", "chatgpt")):
+            preferred.append(name)
+        else:
+            names.append(name)
+    return (preferred or names)[:24]
+
+
+def _list_anthropic_models(api_key: str) -> list[str]:
+    payload = _get_json(
+        "https://api.anthropic.com/v1/models",
+        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        timeout=2.0,
+    )
+    names: list[str] = []
+    for item in payload.get("data") or []:
+        name = str(item.get("id") or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _ollama_base() -> str:
+    return _local_http_base(os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"))
+
+
+def _ollama_openai_base() -> str:
+    base = _ollama_base()
+    return f"{base}/v1" if base else ""
+
+
+def _compat_openai_base() -> str:
+    return _local_http_base(os.getenv("LOCAL_LLM_BASE_URL", ""), require_v1=True)
+
+
+def _local_http_base(raw: str, *, require_v1: bool = False) -> str:
+    value = (raw or "").strip().rstrip("/")
+    if not value:
+        return ""
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname not in LOCAL_HOSTS:
+        return ""
+    if require_v1 and not value.endswith("/v1"):
+        value = f"{value}/v1"
+    return value
+
+
 def _provider_config() -> tuple[str, str, str]:
     forced = os.getenv("LLM_PROVIDER", "").strip().lower()
     openai_key = _clean_key(os.getenv("OPENAI_API_KEY", ""))
@@ -435,8 +742,13 @@ def _system_prompt() -> str:
     )
 
 
-def _decide_openai(message: str, api_key: str, model: str) -> tuple[list[dict[str, Any]], str]:
-    base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+def _decide_openai(
+    message: str,
+    api_key: str,
+    model: str,
+    base: str | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    base = (base or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")).strip().rstrip("/")
     body = {
         "model": model,
         "temperature": 0.2,
@@ -577,6 +889,28 @@ def _decide_anthropic(message: str, api_key: str, model: str) -> tuple[list[dict
         elif block.get("type") == "text" and block.get("text"):
             texts.append(block["text"])
     return calls, "\n".join(texts).strip()
+
+
+def _get_json(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: float = 2.0,
+) -> dict[str, Any]:
+    if not url.startswith(("https://", "http://")):
+        raise RuntimeError("URL del provider LLM non valido")
+    request = urllib.request.Request(url, headers=headers or {}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"HTTP {exc.code} {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError("rete non disponibile") from exc
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise RuntimeError("risposta LLM non valida")
+    return parsed
 
 
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:

@@ -74,6 +74,41 @@
       white-space: nowrap;
     }
 
+    .model-picker {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: min(280px, 100%);
+    }
+
+    .model-picker span {
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .model-picker select {
+      font: inherit;
+      color: var(--gold);
+      background: var(--bg-raise);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+      max-width: 320px;
+    }
+
+    .model-picker select:focus {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+
+    @media (max-width: 640px) {
+      header {
+        flex-direction: column;
+        align-items: stretch;
+      }
+    }
+
     .log {
       flex: 1;
       overflow-y: auto;
@@ -230,7 +265,10 @@
         <h1>J.A.R.V.I.S.</h1>
         <p class="subtitle">Assistente locale. Le azioni sensibili aspettano la tua conferma.</p>
       </div>
-      <div class="badge" id="mode">Parser locale</div>
+      <label class="model-picker">
+        <span>Modello</span>
+        <select id="model" aria-label="Scegli il modello"></select>
+      </label>
     </header>
     <main class="log" id="log" aria-live="polite"></main>
     <div class="chips" id="chips"></div>
@@ -244,7 +282,7 @@
     const logEl = document.getElementById("log");
     const form = document.getElementById("composer");
     const input = document.getElementById("message");
-    const modeEl = document.getElementById("mode");
+    const modelEl = document.getElementById("model");
     const chips = document.getElementById("chips");
     let googleReady = false;
 
@@ -353,14 +391,54 @@
       }
     }
 
+    function fillModelSelect(payload) {
+      const selected = payload.selected;
+      const groups = { local: [], cloud: [] };
+      (payload.models || []).forEach((item) => {
+        (groups[item.group] || groups.local).push(item);
+      });
+      modelEl.innerHTML = "";
+      [["local", "Locali"], ["cloud", "Cloud"]].forEach(([key, label]) => {
+        const group = document.createElement("optgroup");
+        group.label = label;
+        if (!groups[key].length) {
+          const option = document.createElement("option");
+          option.disabled = true;
+          option.textContent = key === "cloud"
+            ? "Nessuna chiave cloud in .env"
+            : "Nessun modello locale";
+          group.appendChild(option);
+        } else {
+          groups[key].forEach((item) => {
+            const option = document.createElement("option");
+            option.value = item.id;
+            option.textContent = item.label;
+            option.disabled = item.available === false;
+            option.selected = item.id === selected;
+            group.appendChild(option);
+          });
+        }
+        modelEl.appendChild(group);
+      });
+    }
+
+    async function loadModels() {
+      const response = await fetch("/api/models");
+      const data = await response.json();
+      fillModelSelect(data);
+    }
+
     async function loadHealth() {
       try {
         const response = await fetch("/api/health");
         const data = await response.json();
         googleReady = !!data.google;
-        modeEl.textContent = data.mode === "llm" ? "LLM " + (data.provider || "") : "Parser locale";
+        await loadModels();
       } catch (error) {
-        modeEl.textContent = "Offline";
+        modelEl.innerHTML = "";
+        const option = document.createElement("option");
+        option.textContent = "Offline";
+        modelEl.appendChild(option);
       }
     }
 
@@ -394,7 +472,6 @@
         } else {
           addBubble("assistant", data.reply);
           if (data.pending_action) addCard(data.pending_action);
-          if (data.mode === "llm") modeEl.textContent = "LLM";
         }
       } catch (error) {
         addBubble("assistant", "Il server non risponde. Controlla che Uvicorn sia avviato.");
@@ -411,7 +488,31 @@
       }
     });
 
-    addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+    modelEl.addEventListener("change", async () => {
+      const chosen = modelEl.value;
+      if (!chosen) return;
+      try {
+        const response = await fetch("/api/models/selected", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: chosen })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          addBubble("assistant", data.detail || "Non sono riuscito a cambiare modello.");
+          await loadModels();
+          return;
+        }
+        fillModelSelect(data);
+        const current = (data.models || []).find((item) => item.id === data.selected);
+        addBubble("assistant", "Modello attivo: " + (current ? current.label : data.selected));
+      } catch (error) {
+        addBubble("assistant", "Errore di rete durante il cambio modello.");
+        await loadModels();
+      }
+    });
+
+    addBubble("assistant", "Pronto. Scegli un modello locale o cloud, poi scrivi un comando. Senza chiave API resta disponibile il parser locale.");
     loadHealth().then(loadPending);
   </script>
 </body>

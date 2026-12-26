@@ -14,6 +14,7 @@ def test_health_does_not_expose_db_path():
         assert payload["ok"] is True
         assert "db" not in payload
         assert payload["google"] is False
+        assert payload["selected"] == "local:parser"
 
 
 def test_chat_rejects_empty_and_too_long_messages():
@@ -67,6 +68,25 @@ def test_confirm_failure_releases_action(monkeypatch):
         restored = storage.get_action(action["id"])
         assert restored is not None
         assert restored["status"] == "pending"
+
+
+def test_models_api_lists_and_selects_parser():
+    with TestClient(app) as client:
+        listed = client.get("/api/models")
+        assert listed.status_code == 200
+        payload = listed.json()
+        assert payload["selected"] == "local:parser"
+        assert any(item["id"] == "local:parser" for item in payload["models"])
+
+        selected = client.put("/api/models/selected", json={"id": "local:parser"})
+        assert selected.status_code == 200
+        assert selected.json()["selected"] == "local:parser"
+
+        rejected = client.put("/api/models/selected", json={"id": "cloud:openai:gpt-4o"})
+        assert rejected.status_code == 400
+        listed_cloud = [item for item in listed.json()["models"] if item["group"] == "cloud"]
+        assert listed_cloud
+        assert all(item["available"] is False for item in listed_cloud)
 
 
 def test_cancel_pending_action():

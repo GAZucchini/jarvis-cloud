@@ -76,6 +76,11 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 resolved_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         # Un crash a metà conferma non deve lasciare l'azione bloccata né
@@ -303,6 +308,25 @@ def resolve_action(action_id: int, status: str, *, from_status: str = "pending")
     if row is None:
         return None
     return _public_action(row)
+
+
+def get_setting(key: str) -> str | None:
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return None
+    return str(row["value"])
+
+
+def set_setting(key: str, value: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
 
 
 def _public_action(row: sqlite3.Row) -> dict[str, Any]:

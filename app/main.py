@@ -44,6 +44,10 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
+class ModelSelectIn(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+
+
 class ChatOut(BaseModel):
     reply: str
     mode: str
@@ -72,7 +76,23 @@ def health() -> dict:
         "provider": status["provider"],
         "model": status["model"],
         "google": tools.google_configured(),
+        "selected": status.get("selected"),
+        "label": status.get("label"),
+        "group": status.get("group"),
     }
+
+
+@app.get("/api/models")
+def models() -> dict:
+    return agent.list_models()
+
+
+@app.put("/api/models/selected")
+def select_model(body: ModelSelectIn) -> dict:
+    try:
+        return agent.select_model(body.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/chat", response_model=ChatOut)

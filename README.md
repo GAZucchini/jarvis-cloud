@@ -6,11 +6,12 @@ Assistente personale di produttività in italiano basato su **FastAPI**, **Googl
 
 J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di sicurezza *human-in-the-loop*:
 
-- **Backend API (`app/main.py`)**: espone gli endpoint `/api/health`, `/api/chat`, `/api/actions`, `/api/actions/{id}/confirm` e `/api/actions/{id}/cancel`, oltre a servire l'interfaccia statica (`static/index.html`).
+- **Backend API (`app/main.py`)**: espone gli endpoint `/api/health`, `/api/models`, `/api/models/selected`, `/api/chat`, `/api/actions`, `/api/actions/{id}/confirm` e `/api/actions/{id}/cancel`, oltre a servire l'interfaccia statica (`static/index.html`).
 - **Orchestratore (`app/agent.py`)**:
   - Collega **Gemini** tramite l'SDK ufficiale `google-genai` (con cache del client per `api_key`, retry automatico su errori transitori `503`/`429`/timeout e modello configurabile via `GEMINI_MODEL`).
   - Include un **fast-path locale** per i comandi semplici di sola lettura e aiuto (`Che impegni ho`, `Riassumi le email`, `Mostra le note`, `Mostra i promemoria`, `ciao`, `aiuto`), evitando chiamate di rete non necessarie.
   - Se `GEMINI_API_KEY` manca o l'LLM non è raggiungibile, ripiega automaticamente sul parser locale italiano (`local`).
+  - Dall'interfaccia si può scegliere il modello: parser locale, modelli Ollama/compatibili in esecuzione su localhost, oppure modelli cloud Gemini/OpenAI/Anthropic se la relativa chiave è presente.
 - **Strumenti (`app/tools.py`)**:
   - **Sicuri (esecuzione automatica)**: `list_calendar_events`, `summarize_unread_emails`, `create_email_draft`, `save_note`, `list_notes`, `add_reminder`, `list_reminders`.
   - **Sensibili (conferma obbligatoria)**: `send_email` e `delete_file` non vengono **mai** eseguiti automaticamente dal modello; vengono sempre messi in coda in `pending_actions`. Solo dopo conferma manuale (`POST /api/actions/{id}/confirm`), `send_email` invia realmente tramite Gmail API (se configurato) mentre `delete_file` resta simulato.
@@ -71,7 +72,7 @@ Con `uvicorn`:
 ```powershell
 uvicorn app.main:app --reload
 ```
-Oppure su Windows con doppio clic su `avvia_jarvis.bat`. L'interfaccia è disponibile su `http://127.0.0.1:8000`.
+Oppure su Windows con doppio clic su `avvia_jarvis.bat`. L'interfaccia è disponibile su `http://127.0.0.1:8000`. Dal menu **Modello** puoi passare dal parser locale ai modelli cloud o a un server locale come Ollama.
 
 ### Modalità desktop nativa
 Installa le dipendenze desktop (se non presenti):

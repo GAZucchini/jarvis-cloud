@@ -16,7 +16,7 @@ def test_forced_provider_without_key_stays_local(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
     status = agent.llm_status()
     assert status["mode"] == "local"
-    assert status["provider"] == "openai"
+    assert status["selected"] == "local:parser"
 
 
 def test_placeholder_keys_are_ignored(monkeypatch):
@@ -57,6 +57,65 @@ def test_llm_failure_falls_back_without_leaking_exception(monkeypatch):
     assert result["mode"] == "local"
     assert "secret-token-should-not-leak" not in result["reply"]
     assert "RuntimeError" in result["reply"]
+
+
+def test_model_catalog_includes_parser_and_cloud_when_keyed(monkeypatch):
+    catalog = agent.list_models()
+    ids = [item["id"] for item in catalog["models"]]
+    assert catalog["selected"] == "local:parser"
+    assert "local:parser" in ids
+    cloud = [item for item in catalog["models"] if item["id"].startswith("cloud:")]
+    assert cloud
+    assert all(item["available"] is False for item in cloud)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    agent._invalidate_catalog()
+    keyed = agent.list_models(refresh=True)
+    keyed_ids = [item["id"] for item in keyed["models"]]
+    assert keyed["selected"] == "cloud:gemini:gemini-helium"
+    assert "cloud:gemini:gemini-helium" in keyed_ids
+    assert "cloud:gemini:gemini-4-neon" in keyed_ids
+
+
+def test_select_parser_skips_cloud_even_with_key(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    agent._invalidate_catalog()
+    agent.select_model("local:parser")
+
+    def boom(_message: str):
+        raise AssertionError("il parser selezionato non deve chiamare il cloud")
+
+    monkeypatch.setattr(agent, "cloud_decide", boom)
+    result = agent.handle("Raccontami una barzelletta")
+    assert result["mode"] == "local"
+    assert "Non ho riconosciuto il comando" in result["reply"]
+
+
+def test_select_unknown_model_is_rejected():
+    try:
+        agent.select_model("cloud:gemini:modello-inesistente")
+        raise AssertionError("un modello sconosciuto doveva essere rifiutato")
+    except ValueError as exc:
+        assert "non disponibile" in str(exc)
+
+
+def test_local_ollama_models_are_listed(monkeypatch):
+    monkeypatch.setattr(agent, "_probe_ollama_models", lambda: ["gemma4:31b"])
+    agent._invalidate_catalog()
+    catalog = agent.list_models(refresh=True)
+    ids = [item["id"] for item in catalog["models"]]
+    assert "local:ollama:gemma4:31b" in ids
+    selected = agent.select_model("local:ollama:gemma4:31b")
+    assert selected["selected"] == "local:ollama:gemma4:31b"
+    status = agent.llm_status()
+    assert status["mode"] == "llm"
+    assert status["provider"] == "ollama"
+    assert status["model"] == "gemma4:31b"
+
+
+def test_non_local_ollama_host_is_ignored(monkeypatch):
+    monkeypatch.setenv("OLLAMA_HOST", "http://example.com:11434")
+    assert agent._ollama_base() == ""
 
 
 def test_post_json_rejects_non_http_url():
