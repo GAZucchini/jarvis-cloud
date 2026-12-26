@@ -15,7 +15,6 @@ import unicodedata
 import urllib.error
 import urllib.request
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -107,7 +106,7 @@ def handle(message: str) -> dict[str, Any]:
             calls, prose = cloud_decide(text)
             mode = "llm"
         except Exception as exc:
-            notice = f"LLM non raggiungibile ({exc}). Uso il parser locale."
+            notice = f"LLM non raggiungibile ({type(exc).__name__}). Uso il parser locale."
             calls, prose = [], ""
 
     if mode == "local":
@@ -263,9 +262,8 @@ def _execute(
 
     for call in calls:
         name = str(call.get("name") or "")
-        args = call.get("arguments") or {}
-        if not isinstance(args, dict):
-            args = {}
+        raw_args = call.get("arguments") or {}
+        args = dict(raw_args) if isinstance(raw_args, dict) else {}
         last_tool = name
         if not tools.is_known(name):
             parts.append(f"Strumento sconosciuto: {name}")
@@ -281,6 +279,8 @@ def _execute(
                 parts.append(_format_result(name, result, assumed_due=assumed))
         except ValueError as exc:
             parts.append(str(exc))
+        except Exception:
+            parts.append(f"Errore durante l'esecuzione di {name}.")
 
     if sensitive_called:
         # Il testo del modello non deve affermare che l'azione sia già avvenuta.
@@ -412,10 +412,9 @@ def _provider_config() -> tuple[str, str, str]:
     }
     if forced in keys:
         return forced, keys[forced], models[forced]
-    present = [name for name, value in keys.items() if value]
-    if len(present) == 1:
-        name = present[0]
-        return name, keys[name], models[name]
+    for name in ("gemini", "openai", "anthropic"):
+        if keys[name]:
+            return name, keys[name], models[name]
     return "", "", ""
 
 
@@ -581,6 +580,8 @@ def _decide_anthropic(message: str, api_key: str, model: str) -> tuple[list[dict
 
 
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    if not url.startswith(("https://", "http://")):
+        raise RuntimeError("URL del provider LLM non valido")
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:

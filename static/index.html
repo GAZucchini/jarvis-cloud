@@ -246,6 +246,7 @@
     const input = document.getElementById("message");
     const modeEl = document.getElementById("mode");
     const chips = document.getElementById("chips");
+    let googleReady = false;
 
     const examples = [
       "Riassumi le email",
@@ -280,6 +281,7 @@
       const card = document.createElement("article");
       card.className = "card";
       card.dataset.id = String(action.id);
+      card.dataset.realSend = (action.action_type !== "delete_file" && googleReady) ? "1" : "0";
 
       const title = document.createElement("h2");
       title.textContent = action.action_type === "delete_file" ? "Conferma eliminazione" : "Conferma invio";
@@ -287,7 +289,8 @@
       summary.textContent = action.summary;
       const meta = document.createElement("p");
       meta.className = "meta";
-      meta.textContent = "Azione #" + action.id + " · in attesa · esecuzione simulata";
+      const realSend = action.action_type !== "delete_file" && googleReady;
+      meta.textContent = "Azione #" + action.id + " · in attesa · " + (realSend ? "invio reale via Gmail" : "esecuzione simulata");
       card.append(title, summary, meta);
 
       if (action.status === "pending") {
@@ -318,7 +321,10 @@
       if (buttons) buttons.remove();
       const meta = card.querySelector(".meta");
       if (meta) {
-        const label = status === "executed" ? "eseguita (simulata)" : "annullata";
+        const realSend = card.dataset.realSend === "1";
+        const label = status === "executed"
+          ? (realSend ? "eseguita (invio Gmail)" : "eseguita (simulata)")
+          : "annullata";
         meta.textContent = "Azione #" + card.dataset.id + " · " + label;
       }
       const result = document.createElement("p");
@@ -351,6 +357,7 @@
       try {
         const response = await fetch("/api/health");
         const data = await response.json();
+        googleReady = !!data.google;
         modeEl.textContent = data.mode === "llm" ? "LLM " + (data.provider || "") : "Parser locale";
       } catch (error) {
         modeEl.textContent = "Offline";
@@ -405,8 +412,7 @@
     });
 
     addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
-    loadHealth();
-    loadPending();
+    loadHealth().then(loadPending);
   </script>
 </body>
 </html>

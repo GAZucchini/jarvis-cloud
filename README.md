@@ -25,7 +25,7 @@ J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di 
 - **Dipendenze principali** (`requirements.txt`):
   - `fastapi`, `uvicorn`, `python-dotenv`
   - `google-genai`
-  - `google-api-python-client`, `google-auth-oauthlib`, `google-auth-httplib2`
+  - `google-api-python-client`, `google-auth-oauthlib`, `google-auth-httplib2`, `httplib2`
   - *(opzionali per build desktop)* `pywebview`, `pyinstaller`
 
 ## Installazione e configurazione
@@ -60,6 +60,7 @@ J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di 
    - Scarica le credenziali OAuth 2.0 desktop da Google Cloud Console e salvale nella root del progetto come `credentials.json`.
    - Al primo utilizzo di Calendar o Gmail si aprirà il browser per il consenso e verrà generato `token.json`.
    - Senza `credentials.json`, l'app continua a funzionare con dati mock.
+   - Con `credentials.json` presente, un errore di Calendar o Gmail viene mostrato all'utente e non viene sostituito da dati mock.
 
 > **Sicurezza:** `.env`, `credentials.json`, `token.json` e `data/jarvis.db` sono esclusi tramite `.gitignore` e non devono mai essere committati.
 
@@ -95,8 +96,15 @@ L'eseguibile viene generato in `dist\JARVIS\JARVIS.exe` (senza includere segreti
 - `Mostra le note` / `Crea una nota titolo: Spesa contenuto: Comprare il latte`
 - `Mostra i promemoria` / `Ricordami di chiamare Marco domani`
 - `Scrivi una bozza a mario@example.com per spostare la riunione`
-- `Invia una email a mario@example.com oggetto: Ciao corpo: Ci sentiamo domani` *(richiede conferma)*
+- `Invia una email a mario@example.com oggetto: Ciao corpo: Ci sentiamo domani` *(richiede conferma; con Gmail configurato l'invio è reale)*
 - `Elimina il file report.pdf` *(richiede conferma, esecuzione sempre simulata)*
+
+## Test
+
+```powershell
+pip install -r requirements-dev.txt
+pytest
+```
 
 ## Licenza
 
