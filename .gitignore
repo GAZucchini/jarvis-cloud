@@ -1,0 +1,46 @@
+# Variabili d'ambiente e segreti locali
+.env
+.env.local
+.env.*
+!.env.example
+*.key
+*.pem
+config.local.*
+
+# Credenziali e token Google OAuth 2.0
+credentials.json
+token.json
+
+# Database locali e log
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Ambienti virtuali Python
+venv/
+.venv/
+env/
+
+# Cache Python e tool di sviluppo
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Artefatti di build / packaging (PyInstaller)
+build/
+dist/
+build_dist_tmp/
+*.exe
+
+# File temporanei e di sistema / IDE
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

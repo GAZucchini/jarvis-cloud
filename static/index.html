@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>J.A.R.V.I.S. locale</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #10151c;
+      --bg-raise: #18212b;
+      --bg-user: #243246;
+      --line: #2c3a4a;
+      --text: #e7eef6;
+      --muted: #93a3b5;
+      --gold: #e0b15a;
+      --gold-ink: #2a2112;
+      --ok: #8fce9a;
+      --danger: #e08b8b;
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", sans-serif;
+      background:
+        radial-gradient(1200px 500px at 50% -10%, rgba(224, 177, 90, 0.08), transparent 50%),
+        var(--bg);
+      color: var(--text);
+    }
+
+    .app {
+      width: min(860px, calc(100% - 28px));
+      margin: 0 auto;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 22px 0 18px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-end;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: 0.14em;
+      font-weight: 650;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .badge {
+      border: 1px solid var(--line);
+      background: var(--bg-raise);
+      color: var(--gold);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .bubble {
+      max-width: 92%;
+      padding: 12px 14px;
+      border-radius: 14px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .bubble.user {
+      margin-left: auto;
+      background: var(--bg-user);
+    }
+
+    .bubble.assistant {
+      background: var(--bg-raise);
+      border: 1px solid var(--line);
+    }
+
+    .card {
+      max-width: 92%;
+      background: #221c14;
+      border: 1px solid rgba(224, 177, 90, 0.45);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: var(--shadow);
+    }
+
+    .card h2 {
+      margin: 0 0 6px;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .card p {
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    .card .meta {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    button, textarea {
+      font: inherit;
+    }
+
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
+
+    .confirm {
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-weight: 650;
+    }
+
+    .cancel {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+
+    .result {
+      margin-top: 10px;
+      color: var(--ok);
+      font-size: 14px;
+    }
+
+    .result.cancelled { color: var(--danger); }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .chips button {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+
+    .chips button:hover { color: var(--text); border-color: var(--gold); }
+
+    form {
+      display: flex;
+      gap: 8px;
+      align-items: flex-end;
+      padding-top: 8px;
+    }
+
+    textarea {
+      flex: 1;
+      resize: none;
+      min-height: 52px;
+      max-height: 160px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--bg-raise);
+      color: var(--text);
+      padding: 12px;
+    }
+
+    textarea:focus, button:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+
+    form button[type="submit"] {
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-weight: 650;
+      min-height: 52px;
+      padding: 0 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>J.A.R.V.I.S.</h1>
+        <p class="subtitle">Assistente locale. Le azioni sensibili aspettano la tua conferma.</p>
+      </div>
+      <div class="badge" id="mode">Parser locale</div>
+    </header>
+    <main class="log" id="log" aria-live="polite"></main>
+    <div class="chips" id="chips"></div>
+    <form id="composer">
+      <label class="visually-hidden" for="message" style="position:absolute;left:-999px">Messaggio</label>
+      <textarea id="message" rows="2" placeholder="Scrivi un comando in italiano" required></textarea>
+      <button type="submit">Invia</button>
+    </form>
+  </div>
+  <script>
+    const logEl = document.getElementById("log");
+    const form = document.getElementById("composer");
+    const input = document.getElementById("message");
+    const modeEl = document.getElementById("mode");
+    const chips = document.getElementById("chips");
+
+    const examples = [
+      "Riassumi le email",
+      "Che impegni ho",
+      "Crea una nota titolo: Spesa contenuto: Comprare il latte",
+      "Ricordami di chiamare Marco domani",
+      "Invia una email a mario@example.com oggetto: Ciao corpo: Ci sentiamo domani",
+      "Elimina il file report.pdf"
+    ];
+
+    examples.forEach((example) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = example;
+      button.addEventListener("click", () => {
+        input.value = example;
+        input.focus();
+      });
+      chips.appendChild(button);
+    });
+
+    function addBubble(role, text) {
+      const el = document.createElement("div");
+      el.className = "bubble " + role;
+      el.textContent = text;
+      logEl.appendChild(el);
+      logEl.scrollTop = logEl.scrollHeight;
+      return el;
+    }
+
+    function addCard(action) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.dataset.id = String(action.id);
+
+      const title = document.createElement("h2");
+      title.textContent = action.action_type === "delete_file" ? "Conferma eliminazione" : "Conferma invio";
+      const summary = document.createElement("p");
+      summary.textContent = action.summary;
+      const meta = document.createElement("p");
+      meta.className = "meta";
+      meta.textContent = "Azione #" + action.id + " · in attesa · esecuzione simulata";
+      card.append(title, summary, meta);
+
+      if (action.status === "pending") {
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.className = "confirm";
+        confirm.textContent = "Conferma";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "cancel";
+        cancel.textContent = "Annulla";
+        confirm.addEventListener("click", () => resolveAction(action.id, "confirm", card, confirm, cancel));
+        cancel.addEventListener("click", () => resolveAction(action.id, "cancel", card, confirm, cancel));
+        actions.append(confirm, cancel);
+        card.appendChild(actions);
+      } else {
+        showResolved(card, action.status, action.status === "executed" ? "Già risolta." : "Già annullata.");
+      }
+
+      logEl.appendChild(card);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function showResolved(card, status, text) {
+      const buttons = card.querySelector(".actions");
+      if (buttons) buttons.remove();
+      const meta = card.querySelector(".meta");
+      if (meta) {
+        const label = status === "executed" ? "eseguita (simulata)" : "annullata";
+        meta.textContent = "Azione #" + card.dataset.id + " · " + label;
+      }
+      const result = document.createElement("p");
+      result.className = "result" + (status === "cancelled" ? " cancelled" : "");
+      result.textContent = text;
+      card.appendChild(result);
+    }
+
+    async function resolveAction(id, kind, card, confirm, cancel) {
+      confirm.disabled = true;
+      cancel.disabled = true;
+      try {
+        const response = await fetch("/api/actions/" + id + "/" + kind, { method: "POST" });
+        const data = await response.json();
+        if (!response.ok) {
+          confirm.disabled = false;
+          cancel.disabled = false;
+          addBubble("assistant", data.detail || "Non sono riuscito a aggiornare l'azione.");
+          return;
+        }
+        showResolved(card, data.status, data.log || "Aggiornata.");
+      } catch (error) {
+        confirm.disabled = false;
+        cancel.disabled = false;
+        addBubble("assistant", "Errore di rete durante la conferma.");
+      }
+    }
+
+    async function loadHealth() {
+      try {
+        const response = await fetch("/api/health");
+        const data = await response.json();
+        modeEl.textContent = data.mode === "llm" ? "LLM " + (data.provider || "") : "Parser locale";
+      } catch (error) {
+        modeEl.textContent = "Offline";
+      }
+    }
+
+    async function loadPending() {
+      try {
+        const response = await fetch("/api/actions?status=pending");
+        const data = await response.json();
+        (data.actions || []).slice().reverse().forEach(addCard);
+      } catch (error) {
+        addBubble("assistant", "Non riesco a leggere le azioni in attesa.");
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const message = input.value.trim();
+      if (!message) return;
+      input.value = "";
+      addBubble("user", message);
+      const submit = form.querySelector("button[type=submit]");
+      submit.disabled = true;
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          addBubble("assistant", data.detail || "Richiesta non valida.");
+        } else {
+          addBubble("assistant", data.reply);
+          if (data.pending_action) addCard(data.pending_action);
+          if (data.mode === "llm") modeEl.textContent = "LLM";
+        }
+      } catch (error) {
+        addBubble("assistant", "Il server non risponde. Controlla che Uvicorn sia avviato.");
+      } finally {
+        submit.disabled = false;
+        input.focus();
+      }
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+    loadHealth();
+    loadPending();
+  </script>
+</body>
+</html>
