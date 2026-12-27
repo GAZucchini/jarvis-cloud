@@ -219,46 +219,7 @@ def delete_settings_provider(provider: str) -> dict:
 
 @app.get("/api/chat/history")
 def chat_history() -> dict:
-    return {
-        "messages": storage.list_chat_messages(limit=100),
-        "session_id": storage.active_chat_session_id(),
-    }
-
-
-@app.get("/api/chat/sessions")
-def chat_sessions(q: str = "") -> dict:
-    return {
-        "sessions": storage.list_chat_sessions(q),
-        "active_id": storage.active_chat_session_id(),
-    }
-
-
-@app.post("/api/chat/sessions")
-def create_chat_session() -> dict:
-    session = storage.create_chat_session()
-    return {"session": session, "active_id": session["id"]}
-
-
-@app.put("/api/chat/sessions/{session_id}/activate")
-def activate_chat_session(session_id: int) -> dict:
-    session = storage.activate_chat_session(session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Sessione non trovata")
-    return {
-        "session": session,
-        "active_id": session["id"],
-        "messages": storage.list_chat_messages(limit=100, session_id=session["id"]),
-    }
-
-
-@app.get("/api/notes")
-def notes() -> dict:
-    return {"notes": storage.list_notes()}
-
-
-@app.get("/api/reminders")
-def reminders() -> dict:
-    return {"reminders": storage.list_reminders()}
+    return {"messages": storage.list_chat_messages()}
 
 
 @app.post("/api/chat", response_model=ChatOut)
