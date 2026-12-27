@@ -784,10 +784,9 @@ def _provider_config() -> tuple[str, str, str]:
     }
     if forced in keys:
         return forced, keys[forced], models[forced]
-    present = [name for name, value in keys.items() if value]
-    if len(present) == 1:
-        name = present[0]
-        return name, keys[name], models[name]
+    for name in ("gemini", "openai", "anthropic"):
+        if keys[name]:
+            return name, keys[name], models[name]
     return "", "", ""
 
 
@@ -1127,6 +1126,8 @@ def _decide_anthropic(
 
 
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    if not url.startswith(("https://", "http://")):
+        raise RuntimeError("URL del provider LLM non valido")
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:
