@@ -63,12 +63,59 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 resolved_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_secrets (
+                provider TEXT PRIMARY KEY,
+                api_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
+
+
+def append_chat_message(role: str, content: str) -> dict[str, Any]:
+    if role not in {"user", "assistant"}:
+        raise ValueError("Ruolo chat non valido")
+    created_at = _now()
+    text = content.strip()
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO chat_messages (role, content, created_at) VALUES (?, ?, ?)",
+            (role, text, created_at),
+        )
+        message_id = int(cur.lastrowid)
+    return {"id": message_id, "role": role, "content": text, "created_at": created_at}
+
+
+def list_chat_messages(limit: int = 24) -> list[dict[str, Any]]:
+    capped = max(1, min(int(limit), 100))
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, role, content, created_at
+            FROM chat_messages
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (capped,),
+        ).fetchall()
+    return list(reversed(_rows(rows)))
 
 
 def save_note(title: str, content: str) -> dict[str, Any]:

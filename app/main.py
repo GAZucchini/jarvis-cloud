@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, storage, tools
+from . import agent, model_catalog, providers, settings_store, storage, tools
 from .paths import BASE_DIR, RESOURCE_DIR
 
 ROOT = BASE_DIR
@@ -23,7 +25,8 @@ log = logging.getLogger("jarvis")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    storage.init_db()
+    settings_store.ensure_ready()
+    settings_store.migrate_selected_model()
     status = agent.llm_status()
     log.info("Database pronto in %s", storage.DB_PATH)
     if status["mode"] == "llm" and status["provider"]:
@@ -48,8 +51,69 @@ class ChatIn(BaseModel):
 class ChatOut(BaseModel):
     reply: str
     mode: str
+    model: str | None = None
     tool: str | None = None
     pending_action: dict | None = None
+
+
+class SelectedModelIn(BaseModel):
+    id: str = Field(min_length=1)
+
+
+class CloudProviderIn(BaseModel):
+    api_key: str = Field(min_length=1)
+
+
+class OllamaProviderIn(BaseModel):
+    host: str = Field(min_length=1)
+
+
+class CompatProviderIn(BaseModel):
+    base_url: str = Field(min_length=1)
+    api_key: str | None = None
+
+
+def _settings_payload() -> dict:
+    rows: list[dict] = []
+    for provider_id, spec in providers.PROVIDERS.items():
+        if provider_id == "parser":
+            continue
+        row = {"id": spec.id, "label": spec.label, "kind": spec.kind}
+        if spec.kind == "cloud":
+            row.update(settings_store.secret_status(provider_id))
+        elif provider_id == "ollama":
+            ui_host = settings_store.get_setting("ollama_host")
+            env_host = (os.getenv("OLLAMA_HOST") or "").strip()
+            row.update(
+                {
+                    "configured": bool(ui_host or env_host or True),
+                    "hint": "",
+                    "source": "ui" if ui_host else ("env" if env_host else ""),
+                    "reachable": model_catalog.probe_ollama_reachable(),
+                }
+            )
+        elif provider_id == "compat":
+            ui_url = settings_store.get_setting("local_llm_base_url")
+            key_status = settings_store.secret_status("compat")
+            row.update(
+                {
+                    "configured": bool(ui_url.strip()),
+                    "hint": key_status["hint"],
+                    "source": key_status["source"] if key_status["configured"] else ("ui" if ui_url else ""),
+                    "reachable": model_catalog.probe_compat_reachable() if ui_url.strip() else False,
+                }
+            )
+        rows.append(row)
+
+    return {
+        "selected": settings_store.selected_model(),
+        "ollama_host": settings_store.get_setting("ollama_host") or os.getenv("OLLAMA_HOST", ""),
+        "local_llm_base_url": settings_store.get_setting("local_llm_base_url")
+        or os.getenv("LOCAL_LLM_BASE_URL", ""),
+        "ollama_reachable": model_catalog.probe_ollama_reachable(),
+        "compat_reachable": model_catalog.probe_compat_reachable(),
+        "providers": rows,
+    }
 
 
 class ActionOut(BaseModel):
@@ -64,6 +128,11 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.ico")
+
+
 @app.get("/api/health")
 def health() -> dict:
     status = agent.llm_status()
@@ -71,9 +140,79 @@ def health() -> dict:
         "ok": True,
         "mode": status["mode"],
         "provider": status["provider"],
-        "model": status["model"],
+        "model": status["selected"],
+        "available": status["available"],
+        "supports_tools": status["supports_tools"],
         "db": str(storage.DB_PATH),
     }
+
+
+@app.get("/api/models")
+def get_models() -> dict:
+    return model_catalog.list_models()
+
+
+@app.put("/api/models/selected")
+def put_selected_model(body: SelectedModelIn) -> dict:
+    try:
+        return model_catalog.select_model(body.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/settings")
+def get_settings() -> dict:
+    return _settings_payload()
+
+
+@app.put("/api/settings/providers/{provider}")
+def put_settings_provider(provider: str, body: dict) -> dict:
+    try:
+        spec = providers.get_provider(provider)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if provider == "parser":
+        raise HTTPException(status_code=400, detail="Provider non configurabile")
+    try:
+        if spec.kind == "cloud":
+            payload = CloudProviderIn.model_validate(body)
+            settings_store.set_secret(provider, payload.api_key)
+        elif provider == "ollama":
+            payload = OllamaProviderIn.model_validate(body)
+            host = model_catalog.validate_local_provider_url(payload.host)
+            settings_store.set_setting("ollama_host", host)
+        elif provider == "compat":
+            payload = CompatProviderIn.model_validate(body)
+            base_url = model_catalog.validate_local_provider_url(payload.base_url)
+            settings_store.set_setting("local_llm_base_url", base_url)
+            if payload.api_key is not None and payload.api_key.strip():
+                settings_store.set_secret("compat", payload.api_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _settings_payload()
+
+
+@app.delete("/api/settings/providers/{provider}")
+def delete_settings_provider(provider: str) -> dict:
+    try:
+        spec = providers.get_provider(provider)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if provider == "parser":
+        raise HTTPException(status_code=400, detail="Provider non configurabile")
+    if spec.kind == "cloud":
+        settings_store.delete_secret(provider)
+    elif provider == "ollama":
+        settings_store.set_setting("ollama_host", "")
+    elif provider == "compat":
+        settings_store.delete_secret("compat")
+        settings_store.set_setting("local_llm_base_url", "")
+    return _settings_payload()
+
+
+@app.get("/api/chat/history")
+def chat_history() -> dict:
+    return {"messages": storage.list_chat_messages()}
 
 
 @app.post("/api/chat", response_model=ChatOut)
@@ -83,6 +222,19 @@ def chat(body: ChatIn) -> ChatOut:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ChatOut(**result)
+
+
+@app.post("/api/chat/stream")
+def chat_stream(body: ChatIn):
+    def events():
+        try:
+            for item in agent.handle_stream(body.message):
+                yield f"event: {item['event']}\ndata: {json.dumps(item['data'], ensure_ascii=False)}\n\n"
+        except ValueError as exc:
+            payload = json.dumps({"message": str(exc)}, ensure_ascii=False)
+            yield f"event: error\ndata: {payload}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
 
 
 @app.get("/api/actions")

@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>J.A.R.V.I.S. locale</title>
+  <link rel="icon" href="/static/jarvis.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <style>
     :root {
       color-scheme: dark;
@@ -221,6 +225,145 @@
       min-height: 52px;
       padding: 0 16px;
     }
+
+    .header-end {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    #modelSelect {
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg-raise);
+      color: var(--text);
+      padding: 6px 10px;
+      max-width: min(240px, 45vw);
+      font: inherit;
+      font-size: 13px;
+    }
+
+    #modelSelect:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+
+    #settingsBtn {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    #settingsBtn:hover {
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+
+    #settingsDialog {
+      border: 1px solid var(--line);
+      background: var(--bg-raise);
+      color: var(--text);
+      border-radius: 14px;
+      padding: 0;
+      width: min(520px, calc(100% - 24px));
+      box-shadow: var(--shadow);
+    }
+
+    #settingsDialog::backdrop {
+      background: rgba(0, 0, 0, 0.55);
+    }
+
+    #settingsForm {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 18px;
+      align-items: stretch;
+    }
+
+    #settingsForm h2 {
+      margin: 0;
+      font-size: 16px;
+      color: var(--gold);
+      letter-spacing: 0.06em;
+    }
+
+    #settingsProviders {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 40vh;
+      overflow-y: auto;
+    }
+
+    .settings-provider {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .settings-provider strong {
+      font-size: 14px;
+    }
+
+    .settings-provider .status {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    #settingsForm label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 14px;
+    }
+
+    #settingsForm input[type="text"],
+    #settingsForm input[type="password"] {
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--text);
+      padding: 8px 10px;
+      font: inherit;
+    }
+
+    #settingsForm .actions {
+      margin-top: 4px;
+    }
+
+    #settingsForm .provider-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    #settingsForm .provider-actions button {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--line);
+      font-size: 13px;
+    }
+
+    #settingsForm .provider-actions button.save-key {
+      background: var(--gold);
+      color: var(--gold-ink);
+      border: 0;
+      font-weight: 650;
+    }
   </style>
 </head>
 <body>
@@ -230,7 +373,13 @@
         <h1>J.A.R.V.I.S.</h1>
         <p class="subtitle">Assistente locale. Le azioni sensibili aspettano la tua conferma.</p>
       </div>
-      <div class="badge" id="mode">Parser locale</div>
+      <div class="header-end">
+        <div class="badge" id="mode">Parser locale</div>
+        <div class="header-actions">
+          <select id="modelSelect" aria-label="Modello"></select>
+          <button type="button" id="settingsBtn">Impostazioni</button>
+        </div>
+      </div>
     </header>
     <main class="log" id="log" aria-live="polite"></main>
     <div class="chips" id="chips"></div>
@@ -240,12 +389,41 @@
       <button type="submit">Invia</button>
     </form>
   </div>
+  <dialog id="settingsDialog">
+    <form method="dialog" id="settingsForm">
+      <h2>Impostazioni modelli</h2>
+      <div id="settingsProviders"></div>
+      <label>Host Ollama <input id="ollamaHost" type="text" autocomplete="off"></label>
+      <span class="status" id="ollamaReachStatus"></span>
+      <label>URL locale OpenAI-compatible <input id="localBaseUrl" type="text" autocomplete="off"></label>
+      <span class="status" id="compatReachStatus"></span>
+      <div class="actions">
+        <button type="submit" value="save">Salva host locali</button>
+        <button type="submit" value="close">Chiudi</button>
+      </div>
+    </form>
+  </dialog>
   <script>
     const logEl = document.getElementById("log");
     const form = document.getElementById("composer");
     const input = document.getElementById("message");
     const modeEl = document.getElementById("mode");
     const chips = document.getElementById("chips");
+    const modelSelect = document.getElementById("modelSelect");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsDialog = document.getElementById("settingsDialog");
+    const settingsForm = document.getElementById("settingsForm");
+    const settingsProviders = document.getElementById("settingsProviders");
+    const ollamaHostInput = document.getElementById("ollamaHost");
+    const localBaseUrlInput = document.getElementById("localBaseUrl");
+    const ollamaReachStatus = document.getElementById("ollamaReachStatus");
+    const compatReachStatus = document.getElementById("compatReachStatus");
+
+    function reachStatusText(reachable) {
+      if (reachable === true) return "raggiungibile";
+      if (reachable === false) return "non raggiungibile";
+      return "";
+    }
 
     const examples = [
       "Riassumi le email",
@@ -347,13 +525,243 @@
       }
     }
 
-    async function loadHealth() {
+    function badgeText(model) {
+      if (!model) return "Parser locale";
+      if (model.id === "parser") return "Parser locale";
+      const tools = model.supports_tools === false
+        ? "solo chat"
+        : (model.supports_tools === "unknown" ? "tool da verificare" : "tool");
+      const availability = model.available === false ? " · non disponibile" : "";
+      return model.label + " · " + tools + availability;
+    }
+
+    async function loadModels() {
       try {
-        const response = await fetch("/api/health");
+        const response = await fetch("/api/models");
+        if (!response.ok) throw new Error("models");
         const data = await response.json();
-        modeEl.textContent = data.mode === "llm" ? "LLM " + (data.provider || "") : "Parser locale";
+        modelSelect.innerHTML = "";
+        (data.models || []).forEach((item) => {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
+          modelSelect.appendChild(option);
+        });
+        modelSelect.value = data.selected;
+        const current = (data.models || []).find((item) => item.id === data.selected);
+        modeEl.textContent = badgeText(current);
       } catch (error) {
         modeEl.textContent = "Offline";
+      }
+    }
+
+    modelSelect.addEventListener("change", async () => {
+      try {
+        await fetch("/api/models/selected", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: modelSelect.value })
+        });
+        await loadModels();
+      } catch (error) {
+        modeEl.textContent = "Offline";
+      }
+    });
+
+    function providerStatusText(provider) {
+      if (provider.configured) {
+        const hint = provider.hint ? " · " + provider.hint : "";
+        return "configurata" + hint;
+      }
+      return "mancante";
+    }
+
+    async function loadSettings() {
+      const response = await fetch("/api/settings");
+      const data = await response.json();
+      ollamaHostInput.value = data.ollama_host || "";
+      localBaseUrlInput.value = data.local_llm_base_url || "";
+      const ollamaRow = (data.providers || []).find((provider) => provider.id === "ollama");
+      const compatRow = (data.providers || []).find((provider) => provider.id === "compat");
+      ollamaReachStatus.textContent = reachStatusText(
+        data.ollama_reachable ?? (ollamaRow && ollamaRow.reachable)
+      );
+      compatReachStatus.textContent = reachStatusText(
+        data.compat_reachable ?? (compatRow && compatRow.reachable)
+      );
+      settingsProviders.innerHTML = "";
+      (data.providers || [])
+        .filter((provider) => provider.kind === "cloud")
+        .forEach((provider) => {
+          const row = document.createElement("div");
+          row.className = "settings-provider";
+
+          const title = document.createElement("strong");
+          title.textContent = provider.label;
+          const status = document.createElement("span");
+          status.className = "status";
+          status.textContent = providerStatusText(provider);
+
+          const keyInput = document.createElement("input");
+          keyInput.type = "password";
+          keyInput.placeholder = "Nuova chiave API";
+          keyInput.autocomplete = "off";
+          keyInput.dataset.provider = provider.id;
+
+          const actions = document.createElement("div");
+          actions.className = "provider-actions";
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "button";
+          saveBtn.className = "save-key";
+          saveBtn.textContent = "Salva";
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.textContent = "Rimuovi";
+
+          saveBtn.addEventListener("click", async () => {
+            const apiKey = keyInput.value.trim();
+            if (!apiKey) return;
+            saveBtn.disabled = true;
+            removeBtn.disabled = true;
+            try {
+              const putResponse = await fetch("/api/settings/providers/" + provider.id, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ api_key: apiKey })
+              });
+              if (!putResponse.ok) {
+                const err = await putResponse.json().catch(() => ({}));
+                alert(err.detail || "Salvataggio non riuscito.");
+                return;
+              }
+              keyInput.value = "";
+              await loadSettings();
+              await loadModels();
+            } catch (error) {
+              alert("Errore di rete durante il salvataggio.");
+            } finally {
+              saveBtn.disabled = false;
+              removeBtn.disabled = false;
+            }
+          });
+
+          removeBtn.addEventListener("click", async () => {
+            saveBtn.disabled = true;
+            removeBtn.disabled = true;
+            try {
+              await fetch("/api/settings/providers/" + provider.id, { method: "DELETE" });
+              await loadSettings();
+              await loadModels();
+            } catch (error) {
+              alert("Errore di rete durante la rimozione.");
+            } finally {
+              saveBtn.disabled = false;
+              removeBtn.disabled = false;
+            }
+          });
+
+          actions.append(saveBtn, removeBtn);
+          row.append(title, status, keyInput, actions);
+          settingsProviders.appendChild(row);
+        });
+    }
+
+    settingsBtn.addEventListener("click", async () => {
+      try {
+        await loadSettings();
+        settingsDialog.showModal();
+      } catch (error) {
+        alert("Non riesco a caricare le impostazioni.");
+      }
+    });
+
+    settingsForm.addEventListener("submit", async (event) => {
+      const action = event.submitter && event.submitter.value;
+      if (action !== "save") return;
+      event.preventDefault();
+      const host = ollamaHostInput.value.trim() || "http://127.0.0.1:11434";
+      const baseUrl = localBaseUrlInput.value.trim();
+      try {
+        const ollamaResponse = await fetch("/api/settings/providers/ollama", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ host })
+        });
+        if (!ollamaResponse.ok) {
+          const err = await ollamaResponse.json().catch(() => ({}));
+          alert(err.detail || "Host Ollama non valido.");
+          return;
+        }
+        if (baseUrl) {
+          const compatResponse = await fetch("/api/settings/providers/compat", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ base_url: baseUrl })
+          });
+          if (!compatResponse.ok) {
+            const err = await compatResponse.json().catch(() => ({}));
+            alert(err.detail || "URL locale non valido.");
+            return;
+          }
+        }
+        await loadSettings();
+        await loadModels();
+      } catch (error) {
+        alert("Errore di rete durante il salvataggio.");
+      }
+    });
+
+    function parseSseBlock(block) {
+      let eventName = "message";
+      let dataLine = "";
+      block.split("\n").forEach((line) => {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLine = line.slice(5).trim();
+      });
+      if (!dataLine) return { event: eventName, data: null };
+      try {
+        return { event: eventName, data: JSON.parse(dataLine) };
+      } catch (error) {
+        return { event: eventName, data: null };
+      }
+    }
+
+    async function consumeChatStream(response) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let assistantBubble = null;
+
+      function ensureAssistantBubble() {
+        if (!assistantBubble) assistantBubble = addBubble("assistant", "");
+        return assistantBubble;
+      }
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split("\n\n");
+        buffer = chunks.pop() || "";
+        for (const chunk of chunks) {
+          if (!chunk.trim()) continue;
+          const { event, data } = parseSseBlock(chunk);
+          if (event === "delta" && data && data.text) {
+            ensureAssistantBubble().textContent += data.text;
+            logEl.scrollTop = logEl.scrollHeight;
+          } else if (event === "pending_action" && data) {
+            addCard(data);
+          } else if (event === "error") {
+            const message = (data && data.message) || "Errore durante lo streaming.";
+            if (assistantBubble) assistantBubble.textContent += (assistantBubble.textContent ? "\n" : "") + message;
+            else addBubble("assistant", message);
+          } else if (event === "done") {
+            if (data && data.pending_action) {
+              addCard(data.pending_action);
+            }
+            await loadModels();
+          }
+        }
       }
     }
 
@@ -376,18 +784,16 @@
       const submit = form.querySelector("button[type=submit]");
       submit.disabled = true;
       try {
-        const response = await fetch("/api/chat", {
+        const response = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message })
         });
-        const data = await response.json();
         if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
           addBubble("assistant", data.detail || "Richiesta non valida.");
         } else {
-          addBubble("assistant", data.reply);
-          if (data.pending_action) addCard(data.pending_action);
-          if (data.mode === "llm") modeEl.textContent = "LLM";
+          await consumeChatStream(response);
         }
       } catch (error) {
         addBubble("assistant", "Il server non risponde. Controlla che Uvicorn sia avviato.");
@@ -404,9 +810,28 @@
       }
     });
 
-    addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
-    loadHealth();
-    loadPending();
+    async function loadHistory() {
+      try {
+        const response = await fetch("/api/chat/history");
+        const data = await response.json();
+        const messages = data.messages || [];
+        if (!messages.length) {
+          addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+          return;
+        }
+        messages.forEach((item) => {
+          addBubble(item.role === "user" ? "user" : "assistant", item.content);
+        });
+      } catch (error) {
+        addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+      }
+    }
+
+    (async () => {
+      await loadHistory();
+      await loadModels();
+      await loadPending();
+    })();
   </script>
 </body>
 </html>

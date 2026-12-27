@@ -1,21 +1,23 @@
 # J.A.R.V.I.S. Cloud
 
-Assistente personale di produttività in italiano basato su **FastAPI**, **Google Gemini** (`google-genai`), integrazione opzionale **Google Calendar / Gmail** (OAuth 2.0) e interfaccia web o desktop nativa (`pywebview`).
+Assistente personale di produttività in italiano basato su **FastAPI**, motori **LLM locali e cloud**, integrazione opzionale **Google Calendar / Gmail** (OAuth 2.0) e interfaccia web o desktop nativa (`pywebview`).
 
 ## Descrizione e architettura
 
-J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di sicurezza *human-in-the-loop*:
+J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-in-the-loop*:
 
-- **Backend API (`app/main.py`)**: espone gli endpoint `/api/health`, `/api/chat`, `/api/actions`, `/api/actions/{id}/confirm` e `/api/actions/{id}/cancel`, oltre a servire l'interfaccia statica (`static/index.html`).
+- **Backend API (`app/main.py`)**: espone `/api/health`, `/api/models`, `/api/settings`, `/api/chat/stream` (SSE), `/api/chat/history`, `/api/actions`, conferma/annulla azioni, oltre a servire `static/index.html`.
+- **Catalogo modelli (`app/model_catalog.py`)**: elenca parser locale, modelli **Ollama** (probe `GET {OLLAMA_HOST}/api/tags`), endpoint **OpenAI-compatible** locale e provider cloud (Gemini, OpenAI, Anthropic, xAI, Mistral, DeepSeek, OpenRouter).
 - **Orchestratore (`app/agent.py`)**:
-  - Collega **Gemini** tramite l'SDK ufficiale `google-genai` (con cache del client per `api_key`, retry automatico su errori transitori `503`/`429`/timeout e modello configurabile via `GEMINI_MODEL`).
-  - Include un **fast-path locale** per i comandi semplici di sola lettura e aiuto (`Che impegni ho`, `Riassumi le email`, `Mostra le note`, `Mostra i promemoria`, `ciao`, `aiuto`), evitando chiamate di rete non necessarie.
-  - Se `GEMINI_API_KEY` manca o l'LLM non è raggiungibile, ripiega automaticamente sul parser locale italiano (`local`).
+  - Usa il **modello selezionato** dall'utente (non c'è fallback automatico verso il parser o un altro modello se la completion fallisce: ricevi un messaggio di errore in italiano).
+  - Adattatori in `app/llm/` (nativi Gemini/Anthropic, OpenAI-compatible per gli altri provider e per Ollama/`/v1/chat/completions`).
+  - **Fast-path locale** per comandi semplici di sola lettura e aiuto anche con un LLM selezionato (`Che impegni ho`, `Mostra le note`, `Mostra i promemoria`, `ciao`, `aiuto`).
+  - Chat in **streaming** tramite eventi SSE (`delta`, `pending_action`, `error`, `done`).
 - **Strumenti (`app/tools.py`)**:
   - **Sicuri (esecuzione automatica)**: `list_calendar_events`, `summarize_unread_emails`, `create_email_draft`, `save_note`, `list_notes`, `add_reminder`, `list_reminders`.
   - **Sensibili (conferma obbligatoria)**: `send_email` e `delete_file` non vengono **mai** eseguiti automaticamente dal modello; vengono sempre messi in coda in `pending_actions`. Solo dopo conferma manuale (`POST /api/actions/{id}/confirm`), `send_email` invia realmente tramite Gmail API (se configurato) mentre `delete_file` resta simulato.
   - Con `credentials.json` assente, Calendar e Gmail usano automaticamente dati mock senza mandare in crash l'app.
-- **Persistenza (`app/storage.py`)**: database locale SQLite in `data/jarvis.db` per note, promemoria, bozze locali e coda `pending_actions`.
+- **Persistenza (`app/storage.py`)**: database locale SQLite in `data/jarvis.db` per note, promemoria, bozze locali, cronologia chat e coda `pending_actions`.
 - **Launcher desktop (`desktop.py`, `app/paths.py`, `JARVIS.spec`)**: avvia `uvicorn` in background e apre una finestra nativa con `pywebview`, compilabile in eseguibile Windows `--onedir --noconsole` tramite PyInstaller.
 
 ## Requisiti di sistema
@@ -47,14 +49,14 @@ J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di 
    pip install -r requirements.txt
    ```
 
-4. **Configura le variabili d'ambiente**:
-   Copia `.env.example` in `.env` e inserisci la tua chiave API:
+4. **Configura le variabili d'ambiente** (opzionale se userai solo il parser o le **Impostazioni** in UI):
    ```powershell
    copy .env.example .env
    ```
-   Apri `.env` e compila almeno:
-   - `GEMINI_API_KEY`: la tua chiave Google Gemini
-   - `GEMINI_MODEL`: modello desiderato (opzionale; default `gemini-helium`)
+   In `.env` puoi impostare chiavi e modelli per ogni provider (`GEMINI_*`, `OPENAI_*`, `ANTHROPIC_*`, `XAI_*`, `MISTRAL_*`, `DEEPSEEK_*`, `OPENROUTER_*`), host **Ollama** (`OLLAMA_HOST`, default `http://127.0.0.1:11434`) e endpoint **locale OpenAI-compatible** (`LOCAL_LLM_BASE_URL`, `LOCAL_LLM_API_KEY`).
+   - **`LLM_PROVIDER` non seleziona più il modello attivo**: scegli il modello dal menu in header.
+   - All'avvio, se non hai ancora un modello salvato e c'è **esattamente una** chiave cloud in `.env`, viene migrato automaticamente a quel provider; con più chiavi resta il **parser** finché non selezioni dalla UI.
+   - Le chiavi salvate da **Impostazioni** hanno priorità su `.env`.
 
 5. **(Opzionale) Configura Google Calendar e Gmail (OAuth 2.0)**:
    - Scarica le credenziali OAuth 2.0 desktop da Google Cloud Console e salvale nella root del progetto come `credentials.json`.
@@ -62,6 +64,33 @@ J.A.R.V.I.S. combina la flessibilità di un modello LLM cloud con un modello di 
    - Senza `credentials.json`, l'app continua a funzionare con dati mock.
 
 > **Sicurezza:** `.env`, `credentials.json`, `token.json` e `data/jarvis.db` sono esclusi tramite `.gitignore` e non devono mai essere committati.
+
+## Modelli, selettore e Impostazioni
+
+Nell'interfaccia (header):
+
+- **Badge** — indica modalità corrente (es. parser, provider cloud, Ollama).
+- **Selettore modello** — carica l'elenco da `GET /api/models` (modelli non raggiungibili possono risultare non disponibili). La scelta si salva con `PUT /api/models/selected`.
+- **Impostazioni** — gestisce chiavi API cloud (salva/rimuovi in SQLite; le API espongono solo `configured` e `hint` con gli ultimi 4 caratteri), host Ollama e URL dell'endpoint compat locale (solo `localhost` / `127.0.0.1`).
+
+### Ollama
+
+1. Installa [Ollama](https://ollama.com) e avvialo (`ollama serve` se non parte in automatico).
+2. Scarica un modello, ad es. `ollama pull qwen3.5:4b`.
+3. Opzionale: imposta `OLLAMA_HOST` in `.env` o in Impostazioni (default `http://127.0.0.1:11434`).
+4. Seleziona nel menu un modello `Ollama · …` quando compare dopo il probe.
+
+### Endpoint locale OpenAI-compatible
+
+Per LM Studio, llama.cpp server, vLLM in locale, ecc.: imposta `LOCAL_LLM_BASE_URL` (e opzionalmente `LOCAL_LLM_API_KEY`) in `.env` o in Impostazioni, poi scegli un modello `compat:…` dal selettore.
+
+### Streaming chat
+
+La UI invia i messaggi a `POST /api/chat/stream` e aggiorna la risposta man mano tramite eventi SSE. Le azioni sensibili arrivano come `pending_action` e richiedono conferma come prima.
+
+### Nessun fallback automatico LLM
+
+Con un modello LLM selezionato, se manca la chiave, il modello non è disponibile o la rete fallisce, **non** si torna al parser in silenzio: vedi un errore esplicito. Il parser resta disponibile scegliendolo dal selettore.
 
 ## Avvio e utilizzo
 
@@ -97,6 +126,23 @@ L'eseguibile viene generato in `dist\JARVIS\JARVIS.exe` (senza includere segreti
 - `Scrivi una bozza a mario@example.com per spostare la riunione`
 - `Invia una email a mario@example.com oggetto: Ciao corpo: Ci sentiamo domani` *(richiede conferma)*
 - `Elimina il file report.pdf` *(richiede conferma, esecuzione sempre simulata)*
+
+## Test
+
+Suite predefinita (senza rete verso i cloud):
+
+```powershell
+.\venv\Scripts\python.exe -m pytest -q
+```
+
+I test contrassegnati `live_ollama` sono **esclusi** di default (`pytest.ini`). Per una prova opzionale contro Ollama in esecuzione:
+
+```powershell
+$env:OLLAMA_LIVE=1
+.\venv\Scripts\python.exe -m pytest tests/test_live_ollama.py -m live_ollama -v
+```
+
+Se Ollama non è avviato o `OLLAMA_LIVE` non è `1`, il test viene saltato. Richiede `OLLAMA_LIVE=1` e un'istanza Ollama su `127.0.0.1:11434`.
 
 ## Licenza
 

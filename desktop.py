@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import sys
 import threading
@@ -14,13 +15,14 @@ import uvicorn
 import webview
 
 from app.main import app
-from app.paths import BASE_DIR
+from app.paths import BASE_DIR, RESOURCE_DIR
 
 HOST = "127.0.0.1"
 PORT = 8000
 URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{URL}/api/health"
 LOG_PATH = BASE_DIR / "data" / "jarvis.log"
+ICON_PATH = RESOURCE_DIR / "static" / "favicon.ico"
 
 
 def _setup_logging() -> logging.Logger:
@@ -74,7 +76,10 @@ def main() -> None:
 
         log.info("Server pronto su %s, apertura finestra pywebview", URL)
         webview.create_window("J.A.R.V.I.S.", URL, width=1100, height=760)
-        webview.start()
+        start_kwargs = {}
+        if ICON_PATH.is_file() and "icon" in inspect.signature(webview.start).parameters:
+            start_kwargs["icon"] = str(ICON_PATH)
+        webview.start(**start_kwargs)
     except Exception:
         log.exception("Errore inatteso nell'app desktop")
         raise
