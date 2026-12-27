@@ -49,13 +49,13 @@ J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-i
    pip install -r requirements.txt
    ```
 
-4. **Configura le variabili d'ambiente** (opzionale se userai solo il parser o le **Impostazioni** in UI):
+4. **Configura le variabili d'ambiente** (oppure usa le **Impostazioni** in UI):
    ```powershell
    copy .env.example .env
    ```
    In `.env` puoi impostare chiavi e modelli per ogni provider (`GEMINI_*`, `OPENAI_*`, `ANTHROPIC_*`, `XAI_*`, `MISTRAL_*`, `DEEPSEEK_*`, `OPENROUTER_*`), host **Ollama** (`OLLAMA_HOST`, default `http://127.0.0.1:11434`) e endpoint **locale OpenAI-compatible** (`LOCAL_LLM_BASE_URL`, `LOCAL_LLM_API_KEY`).
    - **`LLM_PROVIDER` non seleziona più il modello attivo**: scegli il modello dal menu in header.
-   - All'avvio, se non hai ancora un modello salvato e c'è **esattamente una** chiave cloud in `.env`, viene migrato automaticamente a quel provider; con più chiavi resta il **parser** finché non selezioni dalla UI.
+   - All'avvio, se non hai ancora un modello salvato e c'è **esattamente una** chiave cloud in `.env`, viene migrato automaticamente a quel provider; con più chiavi il backend resta sul parser interno finché non scegli un modello dalla UI.
    - Le chiavi salvate da **Impostazioni** hanno priorità su `.env`.
 
 5. **(Opzionale) Configura Google Calendar e Gmail (OAuth 2.0)**:
@@ -67,12 +67,12 @@ J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-i
 
 ## Interfaccia
 
-La UI in `static/` è una shell a pannelli: sessioni a sinistra, conversazione al centro, ispettore a destra (attività tool, artefatti, note/promemoria, log SSE). Su mobile i pannelli diventano drawer.
+La UI in `static/` è una shell a pannelli su tema scuro nero: sessioni a sinistra, conversazione al centro, dettagli a destra (attività tool, risposte, note/promemoria, log SSE). Su mobile i pannelli diventano drawer. Il selettore mostra solo modelli cloud e locali; il parser interno resta un fallback di backend e non compare in interfaccia.
 
 - **Sessioni** — `GET/POST /api/chat/sessions` e `PUT /api/chat/sessions/{id}/activate`. La cronologia esistente viene migrata in una sessione iniziale.
 - **Composer** — Invio invia, Maiusc+Invio va a capo, allegati di testo, Stop interrompe lo stream lato client.
 - **Markdown** — risposte assistente con blocchi codice e copia.
-- **Tema** — scuro/chiaro, token in `static/tokens.css`. Dettagli e gap Figma in `docs/ui-tokens.md`.
+- **Tema** — scuro nero di default, con variante chiara. Token in `static/tokens.css`. Dettagli e gap Figma in `docs/ui-tokens.md`.
 
 Scorciatoie: `Ctrl+K` cerca sessioni, `Ctrl+N` nuova chat, `Ctrl+B` comprime la sidebar, `/` mette il focus sul composer, `Esc` ferma lo streaming o chiude i drawer.
 
@@ -80,8 +80,8 @@ Scorciatoie: `Ctrl+K` cerca sessioni, `Ctrl+N` nuova chat, `Ctrl+B` comprime la 
 
 Nel composer e nella sidebar:
 
-- **Badge** — indica modalità corrente (es. parser, provider cloud, Ollama).
-- **Selettore modello** — carica l'elenco da `GET /api/models` (modelli non raggiungibili possono risultare non disponibili). La scelta si salva con `PUT /api/models/selected`.
+- **Badge** — indica il modello corrente (provider cloud, Ollama o endpoint locale).
+- **Selettore modello** — carica l'elenco da `GET /api/models` e mostra solo modelli cloud e locali (i non raggiungibili possono risultare non disponibili). Se il valore salvato è il parser interno e c'è almeno un modello visibile, la UI seleziona il primo disponibile. La scelta si salva con `PUT /api/models/selected`.
 - **Impostazioni** — gestisce chiavi API cloud (salva/rimuovi in SQLite; le API espongono solo `configured` e `hint` con gli ultimi 4 caratteri), host Ollama e URL dell'endpoint compat locale (solo `localhost` / `127.0.0.1`).
 
 ### Ollama
@@ -101,7 +101,7 @@ La UI invia i messaggi a `POST /api/chat/stream` e aggiorna la risposta man mano
 
 ### Nessun fallback automatico LLM
 
-Con un modello LLM selezionato, se manca la chiave, il modello non è disponibile o la rete fallisce, **non** si torna al parser in silenzio: vedi un errore esplicito. Il parser resta disponibile scegliendolo dal selettore.
+Con un modello LLM selezionato, se manca la chiave, il modello non è disponibile o la rete fallisce, **non** si torna al parser in silenzio: vedi un errore esplicito. Il parser interno non è selezionabile dalla UI; resta disponibile solo come fallback di backend quando non c'è ancora un modello configurato.
 
 ## Avvio e utilizzo
 

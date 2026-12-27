@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
   <title>J.A.R.V.I.S.</title>
   <link rel="icon" href="/static/jarvis.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
@@ -24,7 +25,7 @@
       <div class="brand">
         <div>
           <h1>J.A.R.V.I.S.</h1>
-          <p>Agente locale con conferma umana</p>
+          <p>Assistente con conferma umana</p>
         </div>
         <button class="icon-btn" id="collapseSidebar" type="button" aria-label="Chiudi sessioni">⟨</button>
       </div>
@@ -35,7 +36,7 @@
       <input class="search" id="sessionSearch" type="search" placeholder="Cerca sessioni (Ctrl+K)">
       <div class="thread-list" id="threadList"></div>
       <div class="sidebar-foot">
-        <button class="ghost" id="themeBtn" type="button">Tema</button>
+        <button class="ghost" id="themeBtn" type="button">Tema chiaro</button>
         <button class="ghost" id="settingsBtn" type="button">Impostazioni</button>
       </div>
     </aside>
@@ -47,7 +48,7 @@
           <p class="session-meta" id="sessionMeta">Le azioni sensibili aspettano la tua conferma.</p>
         </div>
         <div class="composer-left">
-          <span class="badge" id="mode">Parser locale</span>
+          <span class="badge" id="mode">Modello</span>
           <span class="tag" id="runStatus">Pronto</span>
           <button class="icon-btn desktop-only" id="toggleSidebar" type="button" aria-label="Mostra o nascondi sessioni">☰</button>
           <button class="icon-btn desktop-only" id="toggleInspector" type="button" aria-label="Mostra o nascondi ispettore">▣</button>
@@ -58,7 +59,7 @@
         <form class="composer" id="composer">
           <div class="attach-row" id="attachRow"></div>
           <label class="visually-hidden" for="message">Messaggio</label>
-          <textarea id="message" rows="2" maxlength="4000" placeholder="Scrivi un comando. Invio per inviare, Maiusc+Invio per andare a capo." required></textarea>
+          <textarea id="message" rows="2" maxlength="4000" placeholder="Scrivi un messaggio. Invio per inviare, Maiusc+Invio per andare a capo." required></textarea>
           <div class="composer-tools">
             <div class="composer-left">
               <button class="ghost" id="attachBtn" type="button">Allega</button>
@@ -81,12 +82,12 @@
 
     <aside class="inspector" id="inspector" aria-label="Ispettore">
       <div class="inspector-head">
-        <h2>Ispettore</h2>
+        <h2>Dettagli</h2>
         <button class="icon-btn" id="collapseInspector" type="button" aria-label="Chiudi ispettore">⟩</button>
       </div>
       <div class="inspector-tabs">
         <button class="ghost active" type="button" data-tab="activity">Attività</button>
-        <button class="ghost" type="button" data-tab="artifacts">Artefatti</button>
+        <button class="ghost" type="button" data-tab="artifacts">Risposte</button>
         <button class="ghost" type="button" data-tab="context">Contesto</button>
         <button class="ghost" type="button" data-tab="logs">Log</button>
       </div>
@@ -97,6 +98,7 @@
   <dialog id="settingsDialog">
     <form method="dialog" id="settingsForm">
       <h2>Impostazioni modelli</h2>
+      <p class="muted">Aggiungi una chiave cloud, un host Ollama o un endpoint locale. Il modello si sceglie dal composer.</p>
       <div id="settingsProviders"></div>
       <label>Host Ollama <input id="ollamaHost" type="text" autocomplete="off"></label>
       <span class="status" id="ollamaReachStatus"></span>

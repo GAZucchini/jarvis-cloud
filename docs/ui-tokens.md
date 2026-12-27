@@ -12,15 +12,17 @@ Nessun file Figma è collegato al repository `jarvis-cloud`. Il connettore Figma
 
 | Ruolo | Dark | Light |
 | --- | --- | --- |
-| Sfondo | `#0c1016` | `#f3f5f8` |
-| Superficie | `#121821` | `#ffffff` |
-| Pannello | `#171e28` | `#e9eef4` |
-| Bordo | `#2c3a4a` | `#cfd8e3` |
-| Testo | `#e8eef6` | `#15202b` |
-| Muto | `#93a3b5` | `#5b6b7c` |
-| Accento | `#e0b15a` | `#9a6d1f` |
-| Successo / errore | `#8fce9a` / `#e08b8b` | `#1f7a45` / `#b42318` |
+| Sfondo | `#000000` | `#f7f7f8` |
+| Superficie | `#0a0a0a` | `#ffffff` |
+| Pannello | `#141414` | `#f0f0f2` |
+| Bordo | `#2a2a2a` | `#d4d4d8` |
+| Testo | `#f5f5f5` | `#18181b` |
+| Muto | `#a3a3a3` | `#52525b` |
+| Accento | `#ffffff` | `#18181b` |
+| Successo / errore | `#86efac` / `#fca5a5` | `#15803d` / `#b91c1c` |
 
-Spacing: 4 / 8 / 12 / 16 / 24 / 32. Radius: 8 / 12 / 16. Larghezza lettura: 760px.
+Spacing: 4 / 8 / 12 / 16 / 24 / 32. Radius: 10 / 14 / 20. Larghezza lettura: 760px.
+
+Il tema scuro è il predefinito. Il selettore modelli in UI nasconde il parser interno.
 
 Quando esisterà un file Figma, importare questi token come variabili con modi Dark/Light e allineare i frame dell'agente prima di ulteriori restyling.

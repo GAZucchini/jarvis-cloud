@@ -35,6 +35,10 @@ function theme() {
 function applyTheme(next) {
   document.documentElement.dataset.theme = next;
   localStorage.setItem("jarvis-theme", next);
+  const themeBtn = $("themeBtn");
+  if (themeBtn) themeBtn.textContent = next === "dark" ? "Tema chiaro" : "Tema scuro";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", next === "dark" ? "#000000" : "#f7f7f8");
 }
 
 function setStatus(kind, text) {
@@ -63,12 +67,26 @@ function scrollLog(force) {
   if (jump) jump.classList.toggle("hidden", state.stickToBottom);
 }
 
+function visibleModels(models) {
+  return (models || []).filter((item) => item.id !== "parser");
+}
+
+function hasVisibleModel() {
+  const options = [...$("modelSelect").options];
+  if (!options.length) return true;
+  return options.some((option) => option.value && option.value !== "parser");
+}
+
 function renderEmpty() {
+  const needsModel = !hasVisibleModel();
   $("log").innerHTML = `
     <div class="empty">
       <h2>Come posso aiutarti?</h2>
-      <p>Scrivi un comando oppure scegli un esempio. Senza chiave API uso il parser locale. Invio email e cancellazione file restano in attesa di conferma.</p>
+      <p>${needsModel
+        ? "Aggiungi un modello in Impostazioni per conversare. Invio email e cancellazione file restano in attesa di conferma."
+        : "Scrivi un messaggio oppure scegli un esempio. Invio email e cancellazione file restano in attesa di conferma."}</p>
       <div class="chips" id="chips"></div>
+      ${needsModel ? `<div class="empty-actions"><button class="primary" type="button" id="emptySettings">Apri impostazioni</button></div>` : ""}
     </div>`;
   const chips = $("chips");
   examples.forEach((example) => {
@@ -82,6 +100,8 @@ function renderEmpty() {
     });
     chips.appendChild(button);
   });
+  const setup = $("emptySettings");
+  if (setup) setup.addEventListener("click", () => $("settingsBtn").click());
 }
 
 function messageNode(item) {
@@ -255,8 +275,9 @@ function renderAll() {
 }
 
 function badgeText(model) {
-  if (!model) return "Parser locale";
-  if (model.id === "parser") return "Parser locale";
+  if (!model || model.id === "parser") {
+    return hasVisibleModel() ? "Scegli un modello" : "Configura un modello";
+  }
   const tools = model.supports_tools === false
     ? "solo chat"
     : (model.supports_tools === "unknown" ? "tool da verificare" : "tool");
@@ -268,17 +289,44 @@ async function loadModels() {
   try {
     const response = await fetch("/api/models");
     if (!response.ok) throw new Error("models");
-    const data = await response.json();
+    let data = await response.json();
+    let models = visibleModels(data.models);
+    if (data.selected === "parser" && models.length) {
+      const preferred = models.find((item) => item.available !== false) || models[0];
+      const putResponse = await fetch("/api/models/selected", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: preferred.id })
+      });
+      if (putResponse.ok) {
+        data = await putResponse.json();
+        models = visibleModels(data.models);
+      }
+    }
     $("modelSelect").innerHTML = "";
-    (data.models || []).forEach((item) => {
+    if (!models.length) {
       const option = document.createElement("option");
-      option.value = item.id;
-      option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
+      option.value = "";
+      option.textContent = "Nessun modello";
+      option.disabled = true;
+      option.selected = true;
       $("modelSelect").appendChild(option);
-    });
-    $("modelSelect").value = data.selected;
-    const current = (data.models || []).find((item) => item.id === data.selected);
+    } else {
+      models.forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
+        $("modelSelect").appendChild(option);
+      });
+      if (models.some((item) => item.id === data.selected)) {
+        $("modelSelect").value = data.selected;
+      }
+    }
+    const current = models.find((item) => item.id === data.selected);
     $("mode").textContent = badgeText(current);
+    if (!state.messages.length && !state.tools.length && !state.pending.length && !state.streaming) {
+      renderEmpty();
+    }
   } catch (error) {
     $("mode").textContent = "Offline";
     setStatus("err", "Offline");
@@ -593,9 +641,12 @@ function providerStatusText(provider) {
 }
 
 async function loadSettings() {
+  $("settingsProviders").innerHTML = `<p class="muted">Caricamento impostazioni…</p>`;
   const response = await fetch("/api/settings");
   const data = await response.json();
-  $("ollamaHost").value = data.ollama_host || "";
+  $("ollamaHost").value = data.ollama_host || "http://127.0.0.1:11434";
+  $("ollamaHost").placeholder = "http://127.0.0.1:11434";
+  $("localBaseUrl").placeholder = "http://127.0.0.1:1234/v1";
   $("localBaseUrl").value = data.local_llm_base_url || "";
   const ollamaRow = (data.providers || []).find((provider) => provider.id === "ollama");
   const compatRow = (data.providers || []).find((provider) => provider.id === "compat");
@@ -735,10 +786,12 @@ function bindUi() {
     renderAttachments();
   });
   $("modelSelect").addEventListener("change", async () => {
+    const id = $("modelSelect").value;
+    if (!id || id === "parser") return;
     await fetch("/api/models/selected", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: $("modelSelect").value })
+      body: JSON.stringify({ id })
     });
     await loadModels();
   });
@@ -774,8 +827,11 @@ function bindUi() {
   });
   $("settingsBtn").addEventListener("click", async () => {
     $("settingsDialog").showModal();
+    $("settingsDialog").scrollTop = 0;
     try {
       await loadSettings();
+      $("settingsDialog").scrollTop = 0;
+      $("settingsForm").scrollTop = 0;
     } catch (error) {
       $("settingsDialog").close();
       alert("Non riesco a caricare le impostazioni.");
@@ -856,9 +912,9 @@ function bindUi() {
 applyTheme(theme());
 bindUi();
 (async () => {
+  await loadModels();
   await loadSessions();
   await loadHistory();
-  await loadModels();
   await loadPending();
   await loadContext();
   renderInspector();
