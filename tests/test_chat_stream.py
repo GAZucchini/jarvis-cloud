@@ -32,3 +32,14 @@ def test_chat_stream_parser_email_emits_pending_action(isolated_db):
     body = response.text
     assert "event: pending_action" in body
     assert '"status": "pending"' in body
+
+
+def test_chat_and_stream_reject_blank_after_strip(isolated_db):
+    client = TestClient(app)
+    for path in ("/api/chat", "/api/chat/stream"):
+        blank = client.post(path, json={"message": "   "})
+        assert blank.status_code == 422
+        empty = client.post(path, json={"message": ""})
+        assert empty.status_code == 422
+        too_long = client.post(path, json={"message": "x" * 4001})
+        assert too_long.status_code == 422

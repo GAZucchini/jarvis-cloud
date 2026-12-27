@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import agent, model_catalog, providers, settings_store, storage, tools
 from .paths import BASE_DIR, RESOURCE_DIR
@@ -45,6 +45,14 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def message_must_not_be_blank(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("Scrivi un messaggio")
+        return text
 
 
 class ChatOut(BaseModel):
