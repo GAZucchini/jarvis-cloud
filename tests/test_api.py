@@ -20,6 +20,8 @@ def test_chat_rejects_empty_and_too_long_messages():
     with TestClient(app) as client:
         empty = client.post("/api/chat", json={"message": ""})
         assert empty.status_code == 422
+        blank = client.post("/api/chat", json={"message": "   "})
+        assert blank.status_code == 422
         too_long = client.post("/api/chat", json={"message": "x" * 4001})
         assert too_long.status_code == 422
 
