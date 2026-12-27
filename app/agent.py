@@ -17,13 +17,21 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from datetime import date, timedelta
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 
-from . import storage, tools
+from . import model_catalog, providers, settings_store, storage, tools
+from .llm import get_adapter
+from .llm.base import LLMRequest, ToolsUnsupportedError
 from .paths import BASE_DIR
+
+resolve_selected = model_catalog.resolve_selected
+
+CLOUD_LLM_TIMEOUT = 60.0
+LOCAL_LLM_TIMEOUT = 120.0
 
 ROOT = BASE_DIR
 load_dotenv(ROOT / ".env")
@@ -80,11 +88,15 @@ Invio email e cancellazione file restano in attesa finché non premi Conferma. C
 
 
 def llm_status() -> dict[str, Any]:
-    provider, key, model = _provider_config()
+    selected = resolve_selected()
+    is_parser = selected["id"] == "parser"
     return {
-        "mode": "llm" if provider and key else "local",
-        "provider": provider or None,
-        "model": model or None,
+        "mode": "local" if is_parser else "llm",
+        "provider": None if is_parser else selected["provider"],
+        "model": None if is_parser else selected["model"],
+        "selected": selected["id"],
+        "available": True if is_parser else bool(selected["available"]),
+        "supports_tools": False if is_parser else selected["supports_tools"],
     }
 
 
@@ -99,31 +111,150 @@ def handle(message: str) -> dict[str, Any]:
     return result
 
 
+def handle_stream(message: str) -> Iterator[dict[str, Any]]:
+    text = (message or "").strip()
+    if not text:
+        raise ValueError("Scrivi un messaggio")
+
+    storage.append_chat_message("user", text)
+    selected = resolve_selected()
+    model_id = selected["id"]
+    reply_parts: list[str] = []
+    mode = "local"
+    tool: str | None = None
+    pending_action: dict[str, Any] | None = None
+    llm_on = False
+
+    try:
+        local_decision = local_decide(text)
+        status = llm_status()
+        llm_on = status["mode"] == "llm"
+
+        if _is_fast_path(text, local_decision, llm_on=llm_on):
+            turn = _fast_path_turn(local_decision)
+            mode = turn["mode"]
+            tool = turn["tool"]
+            pending_action = turn["pending_action"]
+            reply_parts.append(turn["reply"])
+            yield _stream_delta(turn["reply"])
+            if pending_action is not None:
+                yield {"event": "pending_action", "data": pending_action}
+        elif llm_on and not selected["available"]:
+            mode = "llm"
+            reply = _unavailable_reply(selected)
+            reply_parts.append(reply)
+            yield {"event": "error", "data": {"message": reply}}
+        elif llm_on:
+            mode = "llm"
+            for event in _run_llm_stream_loop(text):
+                yield event
+                if event["event"] == "delta":
+                    reply_parts.append(event["text"])
+                elif event["event"] == "pending_action":
+                    pending_action = event["data"]
+                elif event["event"] == "status" and event["data"].get("phase") == "tool":
+                    tool = event["data"].get("tool")
+        else:
+            turn = _local_parser_turn(local_decision)
+            mode = turn["mode"]
+            tool = turn["tool"]
+            pending_action = turn["pending_action"]
+            reply_parts.append(turn["reply"])
+            yield _stream_delta(turn["reply"])
+            if pending_action is not None:
+                yield {"event": "pending_action", "data": pending_action}
+    except Exception as exc:
+        if llm_on:
+            mode = "llm"
+            err = _llm_failure_reply(exc, selected)
+            if reply_parts:
+                reply_parts.append("\n")
+            reply_parts.append(err)
+            yield {"event": "error", "data": {"message": err}}
+        else:
+            raise
+
+    reply = "".join(reply_parts)
+    storage.append_chat_message("assistant", reply)
+    yield {
+        "event": "done",
+        "data": {
+            "mode": mode,
+            "model": model_id,
+            "tool": tool,
+            "supports_tools": _done_supports_tools(selected, llm_on=llm_on),
+            "pending_action": pending_action,
+            "reply": reply,
+        },
+    }
+
+
+def _stream_delta(text: str) -> dict[str, Any]:
+    return {"event": "delta", "data": {"text": text}, "text": text}
+
+
 def _handle_turn(message: str) -> dict[str, Any]:
+    selected = resolve_selected()
+    model_id = selected["id"]
     local_decision = local_decide(message)
     status = llm_status()
     llm_on = status["mode"] == "llm"
 
     if _is_fast_path(message, local_decision, llm_on=llm_on):
-        if local_decision["kind"] == "text":
-            return {"reply": local_decision["text"], "mode": "local", "tool": None, "pending_action": None}
-        calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
-        return _execute(calls, "", "local", "")
+        return _with_model(_fast_path_turn(local_decision), model_id)
 
-    notice = ""
     if llm_on:
+        if not selected["available"]:
+            return _with_model(_llm_error_turn(_unavailable_reply(selected)), model_id)
         try:
-            return _run_llm_loop(message)
+            return _with_model(_run_llm_loop(message), model_id)
         except Exception as exc:
-            notice = f"LLM non raggiungibile ({exc}). Uso il parser locale."
+            return _with_model(_llm_error_turn(_llm_failure_reply(exc, selected)), model_id)
 
+    return _with_model(_local_parser_turn(local_decision), model_id)
+
+
+def _with_model(result: dict[str, Any], model_id: str) -> dict[str, Any]:
+    merged = dict(result)
+    merged["model"] = model_id
+    return merged
+
+
+def _llm_error_turn(reply: str) -> dict[str, Any]:
+    return {"reply": reply, "mode": "llm", "tool": None, "pending_action": None}
+
+
+def _unavailable_reply(selected: dict[str, Any]) -> str:
+    return f"Modello non disponibile ({selected['provider']} · {selected['model']})."
+
+
+def _unreachable_reply(selected: dict[str, Any]) -> str:
+    return f"Modello non raggiungibile ({selected['provider']} · {selected['model']})."
+
+
+def _llm_failure_reply(exc: Exception, selected: dict[str, Any]) -> str:
+    detail = f"{type(exc).__name__} {exc}".lower()
+    if "http 401" in detail or "http 403" in detail:
+        try:
+            label = providers.get_provider(selected["provider"]).label
+        except KeyError:
+            label = selected["provider"]
+        return f"Chiave non valida per {label}."
+    return _unreachable_reply(selected)
+
+
+def _fast_path_turn(local_decision: dict[str, Any]) -> dict[str, Any]:
     if local_decision["kind"] == "text":
-        reply = local_decision["text"]
-        if notice:
-            reply = notice + "\n\n" + reply
-        return {"reply": reply, "mode": "local", "tool": None, "pending_action": None}
+        return {"reply": local_decision["text"], "mode": "local", "tool": None, "pending_action": None}
     calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
-    return _execute(calls, "", "local", notice)
+    return _execute(calls, "", "local", "")
+
+
+def _local_parser_turn(local_decision: dict[str, Any]) -> dict[str, Any]:
+    if local_decision["kind"] == "text":
+        return {"reply": local_decision["text"], "mode": "local", "tool": None, "pending_action": None}
+    calls = [{"name": local_decision["name"], "arguments": local_decision["arguments"]}]
+    return _execute(calls, "", "local", "")
 
 
 def _is_fast_path(message: str, decision: dict[str, Any], llm_on: bool = False) -> bool:
@@ -189,6 +320,164 @@ def _run_llm_loop(message: str) -> dict[str, Any]:
         "tool": last_tool,
         "pending_action": None,
     }
+
+
+def _stream_status(phase: str, tool: str | None = None) -> dict[str, Any]:
+    return {"event": "status", "data": {"phase": phase, "tool": tool}}
+
+
+def _run_llm_stream_loop(message: str) -> Iterator[dict[str, Any]]:
+    transcript = _history_transcript()
+    selected = resolve_selected()
+    last_tool: str | None = None
+    formatted_fallback = ""
+
+    for _round in range(MAX_TOOL_ROUNDS):
+        yield _stream_status("thinking")
+        streaming_status = False
+        prose_parts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        for chunk in _adapter_stream(selected, transcript):
+            if chunk.get("type") == "delta" and chunk.get("text"):
+                if not streaming_status:
+                    yield _stream_status("streaming")
+                    streaming_status = True
+                prose_parts.append(str(chunk["text"]))
+                yield _stream_delta(str(chunk["text"]))
+            elif chunk.get("type") == "tool_calls":
+                calls = list(chunk.get("calls") or [])
+        prose = "".join(prose_parts)
+        if not calls:
+            if not prose.strip() and formatted_fallback:
+                yield _stream_delta(formatted_fallback)
+            return
+
+        outcome = _run_tool_calls(calls)
+        last_tool = outcome["tool"]
+        formatted_fallback = outcome["formatted"]
+        yield _stream_status("tool", last_tool)
+        if outcome["pending_action"] is not None:
+            if outcome["formatted"]:
+                yield _stream_delta(outcome["formatted"])
+            yield {"event": "pending_action", "data": outcome["pending_action"]}
+            return
+
+        transcript.append(
+            {
+                "role": "assistant",
+                "content": prose,
+                "tool_calls": outcome["calls"],
+            }
+        )
+        transcript.extend(outcome["tool_messages"])
+
+    yield _stream_status("thinking")
+    streaming_status = False
+    prose_parts = []
+    calls = []
+    for chunk in _adapter_stream(selected, transcript):
+        if chunk.get("type") == "delta" and chunk.get("text"):
+            if not streaming_status:
+                yield _stream_status("streaming")
+                streaming_status = True
+            prose_parts.append(str(chunk["text"]))
+            yield _stream_delta(str(chunk["text"]))
+        elif chunk.get("type") == "tool_calls":
+            calls = list(chunk.get("calls") or [])
+    prose = "".join(prose_parts)
+    if not calls and prose.strip():
+        return
+    if formatted_fallback:
+        yield _stream_delta(formatted_fallback or "Ho raggiunto il limite di passaggi sugli strumenti.")
+
+
+def _tools_enabled(selected: dict[str, Any]) -> bool:
+    model_id = selected["id"]
+    stored = settings_store.get_setting(f"tools:{model_id}")
+    if stored == "false":
+        return False
+    if stored == "true":
+        return True
+    catalog = selected.get("supports_tools")
+    if catalog is False:
+        return False
+    if catalog is True:
+        return True
+    return True
+
+
+def _done_supports_tools(selected: dict[str, Any], *, llm_on: bool) -> bool | str:
+    if not llm_on or selected["id"] == "parser":
+        return False
+    stored = settings_store.get_setting(f"tools:{selected['id']}")
+    if stored == "true":
+        return True
+    if stored == "false":
+        return False
+    catalog = selected.get("supports_tools")
+    if catalog is False:
+        return False
+    if catalog is True:
+        return True
+    return catalog if catalog is not None else True
+
+
+def _mark_tools_observed(selected: dict[str, Any], *, supported: bool) -> None:
+    settings_store.set_setting(f"tools:{selected['id']}", "true" if supported else "false")
+
+
+def _llm_timeout(selected: dict[str, Any]) -> float:
+    return LOCAL_LLM_TIMEOUT if selected.get("kind") == "local" else CLOUD_LLM_TIMEOUT
+
+
+def _llm_request(
+    selected: dict[str, Any],
+    transcript: list[dict[str, Any]],
+    *,
+    include_tools: bool,
+) -> LLMRequest:
+    tool_list = tools.tool_specs() if include_tools and _tools_enabled(selected) else None
+    return LLMRequest(
+        model=selected["model"],
+        messages=transcript,
+        tools=tool_list,
+        timeout=_llm_timeout(selected),
+        api_key=settings_store.get_secret(selected["provider"]) or "",
+        base_url=selected["base_url"],
+    )
+
+
+def _adapter_complete(selected: dict[str, Any], transcript: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    adapter = get_adapter(selected["provider"])
+    request = _llm_request(selected, transcript, include_tools=True)
+    used_tools = request.tools is not None
+    try:
+        result = adapter.complete(request)
+    except ToolsUnsupportedError:
+        if used_tools:
+            _mark_tools_observed(selected, supported=False)
+        request = _llm_request(selected, transcript, include_tools=False)
+        result = adapter.complete(request)
+    else:
+        if used_tools:
+            _mark_tools_observed(selected, supported=True)
+    return result.tool_calls, result.text
+
+
+def _adapter_stream(selected: dict[str, Any], transcript: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    adapter = get_adapter(selected["provider"])
+    request = _llm_request(selected, transcript, include_tools=True)
+    used_tools = request.tools is not None
+    try:
+        yield from adapter.stream(request)
+    except ToolsUnsupportedError:
+        if used_tools:
+            _mark_tools_observed(selected, supported=False)
+        request = _llm_request(selected, transcript, include_tools=False)
+        yield from adapter.stream(request)
+    else:
+        if used_tools:
+            _mark_tools_observed(selected, supported=True)
 
 
 def local_decide(message: str) -> dict[str, Any]:
@@ -287,22 +576,10 @@ def cloud_decide(
     message: str,
     transcript: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Chiama il provider configurato e restituisce (tool_calls, testo).
-
-    Punto di innesto del function calling: il resto dell'app non dipende
-    dal provider. Un tool call sensibile viene intercettato da `_execute`.
-    """
-    turns = transcript or [{"role": "user", "content": message}]
-    provider, api_key, model = _provider_config()
-    if not provider or not api_key:
-        raise RuntimeError("LLM non configurato")
-    if provider == "openai":
-        return _decide_openai(turns, api_key, model)
-    if provider == "gemini":
-        return _decide_gemini(turns, api_key, model)
-    if provider == "anthropic":
-        return _decide_anthropic(turns, api_key, model)
-    raise RuntimeError(f"Provider sconosciuto: {provider}")
+    """Chiama il modello selezionato e restituisce (tool_calls, testo)."""
+    selected = resolve_selected()
+    turns = list(transcript) if transcript is not None else [{"role": "user", "content": message}]
+    return _adapter_complete(selected, turns)
 
 
 def _execute(

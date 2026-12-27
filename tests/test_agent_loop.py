@@ -121,7 +121,7 @@ def test_sensitive_email_stays_pending_without_claiming_send(isolated_db, monkey
     assert "conferma" in result["reply"].lower()
 
 
-def test_llm_error_falls_back_to_local_parser(isolated_db, monkeypatch):
+def test_llm_error_does_not_fall_back_to_local_parser(isolated_db, monkeypatch):
     _enable_llm(monkeypatch)
 
     def boom(message, transcript=None):
@@ -131,9 +131,9 @@ def test_llm_error_falls_back_to_local_parser(isolated_db, monkeypatch):
 
     result = agent.handle("Riassumi le email")
 
-    assert result["mode"] == "local"
-    assert "LLM non raggiungibile" in result["reply"]
-    assert result["tool"] == "summarize_unread_emails"
+    assert result["mode"] == "llm"
+    assert "non raggiungibile" in result["reply"].lower()
+    assert result["tool"] is None
 
 
 def test_local_mode_still_lists_emails_without_llm(isolated_db, monkeypatch):
