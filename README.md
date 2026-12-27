@@ -65,9 +65,20 @@ J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-i
 
 > **Sicurezza:** `.env`, `credentials.json`, `token.json` e `data/jarvis.db` sono esclusi tramite `.gitignore` e non devono mai essere committati.
 
+## Interfaccia
+
+La UI in `static/` è una shell a pannelli: sessioni a sinistra, conversazione al centro, ispettore a destra (attività tool, artefatti, note/promemoria, log SSE). Su mobile i pannelli diventano drawer.
+
+- **Sessioni** — `GET/POST /api/chat/sessions` e `PUT /api/chat/sessions/{id}/activate`. La cronologia esistente viene migrata in una sessione iniziale.
+- **Composer** — Invio invia, Maiusc+Invio va a capo, allegati di testo, Stop interrompe lo stream lato client.
+- **Markdown** — risposte assistente con blocchi codice e copia.
+- **Tema** — scuro/chiaro, token in `static/tokens.css`. Dettagli e gap Figma in `docs/ui-tokens.md`.
+
+Scorciatoie: `Ctrl+K` cerca sessioni, `Ctrl+N` nuova chat, `Ctrl+B` comprime la sidebar, `/` mette il focus sul composer, `Esc` ferma lo streaming o chiude i drawer.
+
 ## Modelli, selettore e Impostazioni
 
-Nell'interfaccia (header):
+Nel composer e nella sidebar:
 
 - **Badge** — indica modalità corrente (es. parser, provider cloud, Ollama).
 - **Selettore modello** — carica l'elenco da `GET /api/models` (modelli non raggiungibili possono risultare non disponibili). La scelta si salva con `PUT /api/models/selected`.
@@ -86,7 +97,7 @@ Per LM Studio, llama.cpp server, vLLM in locale, ecc.: imposta `LOCAL_LLM_BASE_U
 
 ### Streaming chat
 
-La UI invia i messaggi a `POST /api/chat/stream` e aggiorna la risposta man mano tramite eventi SSE. Le azioni sensibili arrivano come `pending_action` e richiedono conferma come prima.
+La UI invia i messaggi a `POST /api/chat/stream` e aggiorna la risposta man mano tramite eventi SSE (`status`, `delta`, `tool`, `pending_action`, `error`, `done`). Gli eventi `tool` sono additivi: i client precedenti possono ignorarli. Le azioni sensibili arrivano come `pending_action` e richiedono conferma come prima. `GET /api/chat/history` resta compatibile e ora include anche `session_id`. `GET /api/notes` e `GET /api/reminders` alimentano il pannello contesto.
 
 ### Nessun fallback automatico LLM
 
