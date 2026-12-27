@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from .paths import BASE_DIR
@@ -13,19 +14,31 @@ from .paths import BASE_DIR
 ROOT = BASE_DIR
 DB_PATH = BASE_DIR / "data" / "jarvis.db"
 
-ALLOWED_STATUS = {"pending", "executed", "cancelled"}
+ALLOWED_STATUS = {"pending", "executing", "executed", "cancelled"}
+LIST_LIMIT = 200
 
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def connect() -> sqlite3.Connection:
+@contextmanager
+def connect() -> Iterator[sqlite3.Connection]:
+    """Apre una connessione, fa commit/rollback e la chiude sempre."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -83,6 +96,18 @@ def init_db() -> None:
             );
             """
         )
+        # Un crash a metà conferma non deve lasciare l'azione bloccata né
+        # rieseguibile in automatico: l'utente deve verificare Gmail e, se serve, ricrearla.
+        conn.execute(
+            """
+            UPDATE pending_actions
+            SET status = 'cancelled',
+                resolved_at = ?,
+                summary = summary || ' [interrotta: verifica se è già stata eseguita]'
+            WHERE status = 'executing'
+            """,
+            (_now(),),
+        )
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
@@ -132,7 +157,11 @@ def save_note(title: str, content: str) -> dict[str, Any]:
 def list_notes() -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, title, content, created_at FROM notes ORDER BY id DESC"
+            """
+            SELECT id, title, content, created_at FROM notes
+            ORDER BY id DESC LIMIT ?
+            """,
+            (LIST_LIMIT,),
         ).fetchall()
     return _rows(rows)
 
@@ -156,7 +185,11 @@ def add_reminder(text: str, due_date: str) -> dict[str, Any]:
 def list_reminders() -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, text, due_date, created_at FROM reminders ORDER BY due_date ASC, id ASC"
+            """
+            SELECT id, text, due_date, created_at FROM reminders
+            ORDER BY due_date ASC, id ASC LIMIT ?
+            """,
+            (LIST_LIMIT,),
         ).fetchall()
     return _rows(rows)
 
@@ -222,8 +255,9 @@ def list_actions(status: str = "pending") -> list[dict[str, Any]]:
             rows = conn.execute(
                 """
                 SELECT id, action_type, summary, payload_json, status, created_at, resolved_at
-                FROM pending_actions ORDER BY id DESC
-                """
+                FROM pending_actions ORDER BY id DESC LIMIT ?
+                """,
+                (LIST_LIMIT,),
             ).fetchall()
         else:
             if status not in ALLOWED_STATUS:
@@ -231,26 +265,78 @@ def list_actions(status: str = "pending") -> list[dict[str, Any]]:
             rows = conn.execute(
                 """
                 SELECT id, action_type, summary, payload_json, status, created_at, resolved_at
-                FROM pending_actions WHERE status = ? ORDER BY id DESC
+                FROM pending_actions WHERE status = ? ORDER BY id DESC LIMIT ?
                 """,
-                (status,),
+                (status, LIST_LIMIT),
             ).fetchall()
     return [_public_action(row) for row in rows]
 
 
-def resolve_action(action_id: int, status: str) -> dict[str, Any] | None:
-    """Marca un'azione pending come executed o cancelled. Ritorna None se non era pending."""
+def claim_action(action_id: int) -> dict[str, Any] | None:
+    """Passa un'azione da pending a executing in modo atomico. None se non era pending."""
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            UPDATE pending_actions
+            SET status = 'executing'
+            WHERE id = ? AND status = 'pending'
+            """,
+            (action_id,),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            """
+            SELECT id, action_type, summary, payload_json, status, created_at, resolved_at
+            FROM pending_actions WHERE id = ?
+            """,
+            (action_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return _public_action(row)
+
+
+def release_action(action_id: int) -> dict[str, Any] | None:
+    """Riporta un'azione executing a pending dopo un errore di esecuzione."""
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            UPDATE pending_actions
+            SET status = 'pending', resolved_at = NULL
+            WHERE id = ? AND status = 'executing'
+            """,
+            (action_id,),
+        )
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            """
+            SELECT id, action_type, summary, payload_json, status, created_at, resolved_at
+            FROM pending_actions WHERE id = ?
+            """,
+            (action_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return _public_action(row)
+
+
+def resolve_action(action_id: int, status: str, *, from_status: str = "pending") -> dict[str, Any] | None:
+    """Marca un'azione come executed o cancelled. Ritorna None se lo stato di partenza non coincide."""
     if status not in {"executed", "cancelled"}:
         raise ValueError("Stato finale non valido")
+    if from_status not in {"pending", "executing"}:
+        raise ValueError("Stato di partenza non valido")
     resolved_at = _now()
     with connect() as conn:
         cur = conn.execute(
             """
             UPDATE pending_actions
             SET status = ?, resolved_at = ?
-            WHERE id = ? AND status = 'pending'
+            WHERE id = ? AND status = ?
             """,
-            (status, resolved_at, action_id),
+            (status, resolved_at, action_id, from_status),
         )
         if cur.rowcount != 1:
             return None

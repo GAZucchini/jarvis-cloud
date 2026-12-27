@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
-from pathlib import Path
+from email.utils import parseaddr
 from typing import Any, Callable
 
 from . import storage
@@ -22,6 +23,16 @@ log = logging.getLogger("jarvis.tools")
 ROOT = BASE_DIR
 CREDENTIALS_PATH = BASE_DIR / "credentials.json"
 TOKEN_PATH = BASE_DIR / "token.json"
+
+MAX_TITLE_LEN = 200
+MAX_CONTENT_LEN = 8000
+MAX_REMINDER_LEN = 500
+MAX_EMAIL_LEN = 254
+MAX_SUBJECT_LEN = 200
+MAX_BODY_LEN = 20000
+DUE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?$")
+GOOGLE_HTTP_TIMEOUT = 20
+OAUTH_TIMEOUT_SECONDS = 90
 
 GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/calendar.readonly",
@@ -227,8 +238,14 @@ def _get_google_credentials() -> Any | None:
             creds.refresh(Request())
         else:
             flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), GOOGLE_SCOPES)
-            creds = flow.run_local_server(port=0)
+            creds = flow.run_local_server(port=0, timeout_seconds=OAUTH_TIMEOUT_SECONDS)
+        if creds is None or not creds.valid:
+            raise RuntimeError("Autorizzazione Google non completata")
         TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+        try:
+            TOKEN_PATH.chmod(0o600)
+        except OSError:
+            pass
         _cached_services.clear()
 
     _cached_creds = creds
@@ -242,9 +259,12 @@ def _get_google_service(api_name: str, version: str) -> Any | None:
     cached = _cached_services.get(api_name)
     if cached is not None:
         return cached
+    import httplib2
+    from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
 
-    service = build(api_name, version, credentials=creds, cache_discovery=False)
+    http = AuthorizedHttp(creds, http=httplib2.Http(timeout=GOOGLE_HTTP_TIMEOUT))
+    service = build(api_name, version, http=http, cache_discovery=False)
     _cached_services[api_name] = service
     return service
 
@@ -289,20 +309,49 @@ def execute_confirmed_sensitive(name: str, payload: dict[str, Any]) -> str:
     raise ValueError(f"Azione sensibile sconosciuta: {name}")
 
 
-def _require_text(args: dict[str, Any], key: str, label: str) -> str:
+def _require_text(args: dict[str, Any], key: str, label: str, max_len: int | None = None) -> str:
     value = args.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Manca {label}")
-    return value.strip()
+    text = value.strip()
+    if max_len is not None and len(text) > max_len:
+        raise ValueError(f"Valore troppo lungo per {label}")
+    return text
+
+
+def _reject_header_injection(value: str, label: str) -> None:
+    if any(char in value for char in ("\r", "\n", "\x00")):
+        raise ValueError(f"{label} contiene caratteri non consentiti")
 
 
 def _validate_email_fields(args: dict[str, Any]) -> dict[str, str]:
-    to_addr = _require_text(args, "to", "il destinatario")
-    subject = _require_text(args, "subject", "l'oggetto")
-    body = _require_text(args, "body", "il corpo")
-    if "@" not in to_addr or "." not in to_addr.split("@")[-1]:
+    to_addr = _require_text(args, "to", "il destinatario", MAX_EMAIL_LEN)
+    subject = _require_text(args, "subject", "l'oggetto", MAX_SUBJECT_LEN)
+    body = _require_text(args, "body", "il corpo", MAX_BODY_LEN)
+    _reject_header_injection(to_addr, "Il destinatario")
+    _reject_header_injection(subject, "L'oggetto")
+    _, parsed = parseaddr(to_addr)
+    if not parsed or "@" not in parsed or "." not in parsed.split("@")[-1]:
         raise ValueError("Il destinatario non sembra un indirizzo email")
+    if parsed != to_addr:
+        raise ValueError("Il destinatario deve essere un solo indirizzo email")
     return {"to": to_addr, "subject": subject, "body": body}
+
+
+def _validate_due_date(due_date: str) -> str:
+    if not DUE_DATE_RE.match(due_date):
+        raise ValueError("La scadenza deve essere YYYY-MM-DD o YYYY-MM-DD HH:MM")
+    day = due_date[:10]
+    try:
+        date.fromisoformat(day)
+    except ValueError as exc:
+        raise ValueError("La scadenza non è una data valida") from exc
+    if len(due_date) > 10:
+        hour = int(due_date[11:13])
+        minute = int(due_date[14:16])
+        if hour > 23 or minute > 59:
+            raise ValueError("La scadenza non è un orario valido")
+    return due_date
 
 
 def _validate_sensitive(name: str, args: dict[str, Any]) -> dict[str, str]:
@@ -370,7 +419,7 @@ def _list_calendar_events(_: dict[str, Any]) -> dict[str, Any]:
     try:
         service = _calendar_service()
         if service is None:
-            return _mock_calendar_events()
+            raise RuntimeError("Google Calendar non disponibile")
         today = date.today()
         tomorrow = today + timedelta(days=1)
         local_tz = datetime.now().astimezone().tzinfo
@@ -402,8 +451,8 @@ def _list_calendar_events(_: dict[str, Any]) -> dict[str, Any]:
             "is_mock": False,
         }
     except Exception as exc:
-        log.warning("Errore Google Calendar (%s): uso dati mock.", exc)
-        return _mock_calendar_events()
+        log.warning("Errore Google Calendar: %s", exc)
+        raise ValueError("Impossibile leggere Google Calendar. Riprova o controlla l'autorizzazione.") from exc
 
 
 def _events_for(day: date, offset: int) -> list[dict[str, str]]:
@@ -481,7 +530,7 @@ def _summarize_unread_emails(_: dict[str, Any]) -> dict[str, Any]:
     try:
         service = _gmail_service()
         if service is None:
-            return _mock_unread_emails()
+            raise RuntimeError("Gmail non disponibile")
         listed = (
             service.users()
             .messages()
@@ -524,8 +573,8 @@ def _summarize_unread_emails(_: dict[str, Any]) -> dict[str, Any]:
             summary = f"{len(emails)} email non lette recuperate da Gmail."
         return {"count": len(emails), "summary": summary, "emails": emails, "is_mock": False}
     except Exception as exc:
-        log.warning("Errore Gmail (%s): uso dati mock.", exc)
-        return _mock_unread_emails()
+        log.warning("Errore Gmail: %s", exc)
+        raise ValueError("Impossibile leggere Gmail. Riprova o controlla l'autorizzazione.") from exc
 
 
 def _create_email_draft(args: dict[str, Any]) -> dict[str, Any]:
@@ -553,8 +602,8 @@ def _create_email_draft(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_note(args: dict[str, Any]) -> dict[str, Any]:
-    title = _require_text(args, "title", "il titolo")
-    content = _require_text(args, "content", "il contenuto")
+    title = _require_text(args, "title", "il titolo", MAX_TITLE_LEN)
+    content = _require_text(args, "content", "il contenuto", MAX_CONTENT_LEN)
     return {"note": storage.save_note(title, content)}
 
 
@@ -564,8 +613,8 @@ def _list_notes(_: dict[str, Any]) -> dict[str, Any]:
 
 
 def _add_reminder(args: dict[str, Any]) -> dict[str, Any]:
-    text = _require_text(args, "text", "il testo del promemoria")
-    due_date = _require_text(args, "due_date", "la scadenza")
+    text = _require_text(args, "text", "il testo del promemoria", MAX_REMINDER_LEN)
+    due_date = _validate_due_date(_require_text(args, "due_date", "la scadenza", 16))
     return {"reminder": storage.add_reminder(text, due_date)}
 
 

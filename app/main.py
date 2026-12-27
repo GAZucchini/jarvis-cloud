@@ -6,7 +6,6 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -255,14 +254,19 @@ def confirm_action(action_id: int) -> ActionOut:
         raise HTTPException(status_code=409, detail=f"Azione già {existing['status']}")
     if existing["action_type"] not in tools.SENSITIVE_TOOL_NAMES:
         raise HTTPException(status_code=400, detail="Tipo di azione non confermabile")
+    claimed = storage.claim_action(action_id)
+    if claimed is None:
+        raise HTTPException(status_code=409, detail="Azione già risolta")
     try:
-        message = tools.execute_confirmed_sensitive(existing["action_type"], existing["payload"])
+        message = tools.execute_confirmed_sensitive(claimed["action_type"], claimed["payload"])
     except ValueError as exc:
+        storage.release_action(action_id)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        storage.release_action(action_id)
         log.exception("Errore esecuzione azione #%s", action_id)
-        raise HTTPException(status_code=502, detail=f"Errore API esterna: {exc}") from exc
-    updated = storage.resolve_action(action_id, "executed")
+        raise HTTPException(status_code=502, detail="Errore durante l'esecuzione dell'azione") from exc
+    updated = storage.resolve_action(action_id, "executed", from_status="executing")
     if updated is None:
         raise HTTPException(status_code=409, detail="Azione già risolta")
     log.info("Azione #%s confermata: %s", action_id, message)

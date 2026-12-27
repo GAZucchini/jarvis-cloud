@@ -7,7 +7,7 @@ import pytest
 from app import storage, tools
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def isolated_db(tmp_path, monkeypatch):
     db_path = tmp_path / "jarvis.db"
     monkeypatch.setattr(storage, "DB_PATH", db_path)
