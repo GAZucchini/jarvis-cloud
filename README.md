@@ -18,6 +18,7 @@ J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-i
   - **Sensibili (conferma obbligatoria)**: `send_email` e `delete_file` non vengono **mai** eseguiti automaticamente dal modello; vengono sempre messi in coda in `pending_actions`. Solo dopo conferma manuale (`POST /api/actions/{id}/confirm`), `send_email` invia realmente tramite Gmail API (se configurato) mentre `delete_file` resta simulato.
   - Con `credentials.json` assente, Calendar e Gmail usano automaticamente dati mock senza mandare in crash l'app.
 - **Persistenza (`app/storage.py`)**: database locale SQLite in `data/jarvis.db` per note, promemoria, bozze locali, cronologia chat e coda `pending_actions`.
+- **Routing ibrido (`app/router.py`, `router_config.json`)**: il modello locale classifica la richiesta; una policy deterministica sceglie `local`, `cloud_fast` o `cloud_frontier`. `privacy_level=local_only` blocca il cloud; `redacted_ok` redige email, codici e IBAN (`app/privacy.py`) prima della chiamata cloud. Fallback `cloud_frontier → cloud_fast → local`, con stato `degraded_local` se un task complesso ripiega in locale. Le scritture Gmail/Calendar richiedono approvazione: `gmail.send` crea prima una bozza e una card in `pending_approvals` con chiave `message_id`.
 - **Launcher desktop (`desktop.py`, `app/paths.py`, `JARVIS.spec`)**: avvia `uvicorn` in background e apre una finestra nativa con `pywebview`, compilabile in eseguibile Windows `--onedir --noconsole` tramite PyInstaller.
 
 ## Requisiti di sistema
@@ -25,7 +26,7 @@ J.A.R.V.I.S. combina modelli cloud o locali con un modello di sicurezza *human-i
 - **Python**: 3.11+ (testato con Python 3.15 su Windows 11)
 - **Sistema operativo**: Windows (supporto desktop nativo con `pywebview` e `avvia_jarvis.bat`); backend FastAPI compatibile anche con altri OS
 - **Dipendenze principali** (`requirements.txt`):
-  - `fastapi`, `uvicorn`, `python-dotenv`
+  - `fastapi`, `uvicorn`, `python-dotenv`, `pydantic`
   - `google-genai`
   - `google-api-python-client`, `google-auth-oauthlib`, `google-auth-httplib2`
   - *(opzionali per build desktop)* `pywebview`, `pyinstaller`

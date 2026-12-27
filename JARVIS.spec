@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
-datas = [('static', 'static')]
+datas = [('static', 'static'), ('router_config.json', '.')]
 binaries = []
 hiddenimports = [
     'uvicorn.logging',
