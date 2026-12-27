@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>J.A.R.V.I.S. locale</title>
+  <meta name="theme-color" content="#000000">
+  <title>J.A.R.V.I.S.</title>
   <link rel="icon" href="/static/jarvis.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -11,17 +12,17 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg: #10151c;
-      --bg-raise: #18212b;
-      --bg-user: #243246;
-      --line: #2c3a4a;
-      --text: #e7eef6;
-      --muted: #93a3b5;
-      --gold: #e0b15a;
-      --gold-ink: #2a2112;
-      --ok: #8fce9a;
-      --danger: #e08b8b;
-      --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+      --bg: #000000;
+      --bg-raise: #0a0a0a;
+      --bg-user: #1c1c1c;
+      --line: #2a2a2a;
+      --text: #f5f5f5;
+      --muted: #a3a3a3;
+      --gold: #f5f5f5;
+      --gold-ink: #0a0a0a;
+      --ok: #86efac;
+      --danger: #fca5a5;
+      --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
     }
 
     * { box-sizing: border-box; }
@@ -30,9 +31,7 @@
       margin: 0;
       min-height: 100vh;
       font-family: "Segoe UI", sans-serif;
-      background:
-        radial-gradient(1200px 500px at 50% -10%, rgba(224, 177, 90, 0.08), transparent 50%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
     }
 
@@ -108,8 +107,8 @@
 
     .card {
       max-width: 92%;
-      background: #221c14;
-      border: 1px solid rgba(224, 177, 90, 0.45);
+      background: #141414;
+      border: 1px solid #3f3f46;
       border-radius: 14px;
       padding: 14px;
       box-shadow: var(--shadow);
@@ -371,10 +370,10 @@
     <header>
       <div>
         <h1>J.A.R.V.I.S.</h1>
-        <p class="subtitle">Assistente locale. Le azioni sensibili aspettano la tua conferma.</p>
+        <p class="subtitle">Assistente con conferma umana.</p>
       </div>
       <div class="header-end">
-        <div class="badge" id="mode">Parser locale</div>
+        <div class="badge" id="mode">Modello</div>
         <div class="header-actions">
           <select id="modelSelect" aria-label="Modello"></select>
           <button type="button" id="settingsBtn">Impostazioni</button>
@@ -525,9 +524,14 @@
       }
     }
 
+    function visibleModels(models) {
+      return (models || []).filter((item) => item.id !== "parser");
+    }
+
     function badgeText(model) {
-      if (!model) return "Parser locale";
-      if (model.id === "parser") return "Parser locale";
+      if (!model || model.id === "parser") {
+        return modelSelect.options.length ? "Scegli un modello" : "Configura un modello";
+      }
       const tools = model.supports_tools === false
         ? "solo chat"
         : (model.supports_tools === "unknown" ? "tool da verificare" : "tool");
@@ -539,16 +543,40 @@
       try {
         const response = await fetch("/api/models");
         if (!response.ok) throw new Error("models");
-        const data = await response.json();
+        let data = await response.json();
+        let models = visibleModels(data.models);
+        if (data.selected === "parser" && models.length) {
+          const preferred = models.find((item) => item.available !== false) || models[0];
+          const putResponse = await fetch("/api/models/selected", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: preferred.id })
+          });
+          if (putResponse.ok) {
+            data = await putResponse.json();
+            models = visibleModels(data.models);
+          }
+        }
         modelSelect.innerHTML = "";
-        (data.models || []).forEach((item) => {
+        if (!models.length) {
           const option = document.createElement("option");
-          option.value = item.id;
-          option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
+          option.value = "";
+          option.textContent = "Nessun modello";
+          option.disabled = true;
+          option.selected = true;
           modelSelect.appendChild(option);
-        });
-        modelSelect.value = data.selected;
-        const current = (data.models || []).find((item) => item.id === data.selected);
+        } else {
+          models.forEach((item) => {
+            const option = document.createElement("option");
+            option.value = item.id;
+            option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
+            modelSelect.appendChild(option);
+          });
+          if (models.some((item) => item.id === data.selected)) {
+            modelSelect.value = data.selected;
+          }
+        }
+        const current = models.find((item) => item.id === data.selected);
         modeEl.textContent = badgeText(current);
       } catch (error) {
         modeEl.textContent = "Offline";
@@ -556,11 +584,13 @@
     }
 
     modelSelect.addEventListener("change", async () => {
+      const id = modelSelect.value;
+      if (!id || id === "parser") return;
       try {
         await fetch("/api/models/selected", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: modelSelect.value })
+          body: JSON.stringify({ id })
         });
         await loadModels();
       } catch (error) {
@@ -816,14 +846,14 @@
         const data = await response.json();
         const messages = data.messages || [];
         if (!messages.length) {
-          addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+          addBubble("assistant", "Pronto. Scrivi un messaggio oppure scegli un esempio qui sotto. Se non c'è un modello, aprilo da Impostazioni.");
           return;
         }
         messages.forEach((item) => {
           addBubble(item.role === "user" ? "user" : "assistant", item.content);
         });
       } catch (error) {
-        addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
+        addBubble("assistant", "Pronto. Scrivi un messaggio oppure scegli un esempio qui sotto. Se non c'è un modello, aprilo da Impostazioni.");
       }
     }
 
