@@ -109,7 +109,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .ghost:hover, .icon-btn:hover { background: var(--bg-hover); }
 textarea::placeholder, input::placeholder { color: var(--muted); opacity: 1; }
 
-.sidebar-tools, .inspector-tabs, .composer-tools, .chip-row, .attach-row {
+.sidebar-tools, .inspector-tabs, .composer-tools, .attach-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -287,7 +287,7 @@ html[data-theme="light"] .msg.user .bubble { background: var(--bg-user); }
 .tok-cmt { color: var(--muted); }
 html[data-theme="light"] .tok-kw { color: #1d4ed8; }
 
-.tool-card, .pending-card, .error-card {
+.tool-card, .pending-card {
   border: 1px solid var(--line);
   background: var(--bg-panel);
   border-radius: var(--radius-md);
@@ -298,9 +298,8 @@ html[data-theme="light"] .tok-kw { color: #1d4ed8; }
   border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
   background: color-mix(in srgb, var(--warn) 8%, var(--bg-raise));
 }
-.error-card { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
 
-.tool-card > button, .inspect-toggle {
+.tool-card > button {
   width: 100%;
   border: 0;
   background: transparent;
@@ -311,7 +310,7 @@ html[data-theme="light"] .tok-kw { color: #1d4ed8; }
   text-align: left;
 }
 
-.tool-body, .pending-card .inner, .error-card .inner { padding: 0 12px 12px; }
+.tool-body, .pending-card .inner { padding: 0 12px 12px; }
 .tool-body.hidden { display: none; }
 .tool-body pre, .diff pre {
   margin: 0;
@@ -329,7 +328,7 @@ html[data-theme="light"] .tok-kw { color: #1d4ed8; }
 .diff-add { background: var(--diff-add); }
 .diff-del { background: var(--diff-del); }
 
-.pending-card h3, .error-card h3 {
+.pending-card h3 {
   margin: 0 0 6px;
   font-size: 13px;
   letter-spacing: 0.04em;
@@ -345,10 +344,9 @@ html[data-theme="light"] .tok-kw { color: #1d4ed8; }
 .pending-card .action-mode.simulated { color: var(--ok); }
 .pending-card .action-mode.real { color: var(--danger); }
 
-.error-card h3 { color: var(--danger); }
 .pending-card .actions, .composer-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.empty, .error-banner {
+.empty {
   width: min(var(--reading-width), 100%);
   margin: 72px auto 0;
   text-align: center;
