@@ -105,10 +105,24 @@ def handle(message: str) -> dict[str, Any]:
     if not text:
         raise ValueError("Scrivi un messaggio")
 
-    storage.append_chat_message("user", text)
-    result = _handle_turn(text)
-    storage.append_chat_message("assistant", result["reply"])
+    session_id = storage.active_chat_session_id()
+    storage.append_chat_message("user", text, session_id=session_id)
+    result = _handle_turn(text, session_id=session_id)
+    storage.append_chat_message("assistant", result["reply"], session_id=session_id)
     return result
+
+
+def _tool_event(name: str | None, *, status: str, result: str | None = None, arguments: dict[str, Any] | None = None, call_id: str | None = None) -> dict[str, Any]:
+    return {
+        "event": "tool",
+        "data": {
+            "id": call_id,
+            "name": name,
+            "arguments": arguments or {},
+            "result": result,
+            "status": status,
+        },
+    }
 
 
 def handle_stream(message: str) -> Iterator[dict[str, Any]]:
@@ -116,7 +130,8 @@ def handle_stream(message: str) -> Iterator[dict[str, Any]]:
     if not text:
         raise ValueError("Scrivi un messaggio")
 
-    storage.append_chat_message("user", text)
+    session_id = storage.active_chat_session_id()
+    storage.append_chat_message("user", text, session_id=session_id)
     selected = resolve_selected()
     model_id = selected["id"]
     reply_parts: list[str] = []
@@ -137,6 +152,13 @@ def handle_stream(message: str) -> Iterator[dict[str, Any]]:
             pending_action = turn["pending_action"]
             reply_parts.append(turn["reply"])
             yield _stream_delta(turn["reply"])
+            if tool:
+                yield _tool_event(
+                    tool,
+                    status="pending" if pending_action is not None else "done",
+                    result=turn["reply"],
+                    arguments=local_decision.get("arguments") if local_decision.get("kind") == "tool" else {},
+                )
             if pending_action is not None:
                 yield {"event": "pending_action", "data": pending_action}
         elif llm_on and not selected["available"]:
@@ -146,7 +168,7 @@ def handle_stream(message: str) -> Iterator[dict[str, Any]]:
             yield {"event": "error", "data": {"message": reply}}
         elif llm_on:
             mode = "llm"
-            for event in _run_llm_stream_loop(text):
+            for event in _run_llm_stream_loop(text, session_id=session_id):
                 yield event
                 if event["event"] == "delta":
                     reply_parts.append(event["text"])
@@ -161,6 +183,13 @@ def handle_stream(message: str) -> Iterator[dict[str, Any]]:
             pending_action = turn["pending_action"]
             reply_parts.append(turn["reply"])
             yield _stream_delta(turn["reply"])
+            if tool:
+                yield _tool_event(
+                    tool,
+                    status="pending" if pending_action is not None else "done",
+                    result=turn["reply"],
+                    arguments=local_decision.get("arguments") if local_decision.get("kind") == "tool" else {},
+                )
             if pending_action is not None:
                 yield {"event": "pending_action", "data": pending_action}
     except Exception as exc:
@@ -175,7 +204,7 @@ def handle_stream(message: str) -> Iterator[dict[str, Any]]:
             raise
 
     reply = "".join(reply_parts)
-    storage.append_chat_message("assistant", reply)
+    storage.append_chat_message("assistant", reply, session_id=session_id)
     yield {
         "event": "done",
         "data": {
@@ -193,7 +222,7 @@ def _stream_delta(text: str) -> dict[str, Any]:
     return {"event": "delta", "data": {"text": text}, "text": text}
 
 
-def _handle_turn(message: str) -> dict[str, Any]:
+def _handle_turn(message: str, session_id: int | None = None) -> dict[str, Any]:
     selected = resolve_selected()
     model_id = selected["id"]
     local_decision = local_decide(message)
@@ -207,7 +236,7 @@ def _handle_turn(message: str) -> dict[str, Any]:
         if not selected["available"]:
             return _with_model(_llm_error_turn(_unavailable_reply(selected)), model_id)
         try:
-            return _with_model(_run_llm_loop(message), model_id)
+            return _with_model(_run_llm_loop(message, session_id=session_id), model_id)
         except Exception as exc:
             return _with_model(_llm_error_turn(_llm_failure_reply(exc, selected)), model_id)
 
@@ -273,15 +302,15 @@ def _is_fast_path(message: str, decision: dict[str, Any], llm_on: bool = False) 
     return False
 
 
-def _history_transcript() -> list[dict[str, Any]]:
+def _history_transcript(session_id: int | None = None) -> list[dict[str, Any]]:
     return [
         {"role": item["role"], "content": item["content"]}
-        for item in storage.list_chat_messages(CHAT_HISTORY_LIMIT)
+        for item in storage.list_chat_messages(CHAT_HISTORY_LIMIT, session_id=session_id)
     ]
 
 
-def _run_llm_loop(message: str) -> dict[str, Any]:
-    transcript = _history_transcript()
+def _run_llm_loop(message: str, session_id: int | None = None) -> dict[str, Any]:
+    transcript = _history_transcript(session_id)
     last_tool: str | None = None
     formatted_fallback = ""
 
@@ -326,8 +355,24 @@ def _stream_status(phase: str, tool: str | None = None) -> dict[str, Any]:
     return {"event": "status", "data": {"phase": phase, "tool": tool}}
 
 
-def _run_llm_stream_loop(message: str) -> Iterator[dict[str, Any]]:
-    transcript = _history_transcript()
+def _emit_tool_events(outcome: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    pending = outcome.get("pending_action") is not None
+    messages = list(outcome.get("tool_messages") or [])
+    for index, call in enumerate(outcome.get("calls") or []):
+        result = None
+        if index < len(messages):
+            result = messages[index].get("content")
+        yield _tool_event(
+            str(call.get("name") or ""),
+            status="pending" if pending else "done",
+            result=None if result is None else str(result),
+            arguments=dict(call.get("arguments") or {}),
+            call_id=str(call.get("id") or ""),
+        )
+
+
+def _run_llm_stream_loop(message: str, session_id: int | None = None) -> Iterator[dict[str, Any]]:
+    transcript = _history_transcript(session_id)
     selected = resolve_selected()
     last_tool: str | None = None
     formatted_fallback = ""
@@ -356,6 +401,7 @@ def _run_llm_stream_loop(message: str) -> Iterator[dict[str, Any]]:
         last_tool = outcome["tool"]
         formatted_fallback = outcome["formatted"]
         yield _stream_status("tool", last_tool)
+        yield from _emit_tool_events(outcome)
         if outcome["pending_action"] is not None:
             if outcome["formatted"]:
                 yield _stream_delta(outcome["formatted"])

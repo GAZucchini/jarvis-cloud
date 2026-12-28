@@ -1,0 +1,42 @@
+{
+  "models": {
+    "local": {
+      "kind": "local",
+      "role": "classification_and_private_tasks"
+    },
+    "cloud_fast": {
+      "kind": "cloud",
+      "role": "medium_complexity"
+    },
+    "cloud_frontier": {
+      "kind": "cloud",
+      "role": "complex_draft_or_reschedule"
+    }
+  },
+  "local_intents": ["email_triage", "daily_briefing"],
+  "frontier_intents": ["email_draft", "calendar_reschedule"],
+  "approval_intents": ["email_send", "calendar_create", "calendar_reschedule"],
+  "fallback": {
+    "cloud_frontier": ["cloud_frontier", "cloud_fast", "local"],
+    "cloud_fast": ["cloud_fast", "local"],
+    "local": ["local"]
+  },
+  "read_tools": [
+    "gmail.search",
+    "calendar.list_events",
+    "summarize_unread_emails",
+    "list_calendar_events"
+  ],
+  "write_tools": [
+    "gmail.send",
+    "send_email",
+    "calendar.create_event",
+    "calendar.update_event"
+  ],
+  "draft_tools": ["gmail.create_draft", "create_email_draft"],
+  "redaction": {
+    "email": "[EMAIL]",
+    "code": "[CODE]",
+    "iban": "[IBAN]"
+  }
+}

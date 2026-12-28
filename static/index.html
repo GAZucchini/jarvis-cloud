@@ -1,888 +1,117 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="it" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>J.A.R.V.I.S. locale</title>
+  <meta name="theme-color" content="#000000">
+  <title>J.A.R.V.I.S.</title>
   <link rel="icon" href="/static/jarvis.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #10151c;
-      --bg-raise: #18212b;
-      --bg-user: #243246;
-      --line: #2c3a4a;
-      --text: #e7eef6;
-      --muted: #93a3b5;
-      --gold: #e0b15a;
-      --gold-ink: #2a2112;
-      --ok: #8fce9a;
-      --danger: #e08b8b;
-      --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: "Segoe UI", sans-serif;
-      background:
-        radial-gradient(1200px 500px at 50% -10%, rgba(224, 177, 90, 0.08), transparent 50%),
-        var(--bg);
-      color: var(--text);
-    }
-
-    .app {
-      width: min(860px, calc(100% - 28px));
-      margin: 0 auto;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      padding: 22px 0 18px;
-    }
-
-    header {
-      display: flex;
-      justify-content: space-between;
-      gap: 16px;
-      align-items: flex-end;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--line);
-    }
-
-    h1 {
-      margin: 0;
-      font-size: 22px;
-      letter-spacing: 0.14em;
-      font-weight: 650;
-    }
-
-    .subtitle {
-      margin: 6px 0 0;
-      color: var(--muted);
-      font-size: 14px;
-    }
-
-    .badge {
-      border: 1px solid var(--line);
-      background: var(--bg-raise);
-      color: var(--gold);
-      border-radius: 999px;
-      padding: 6px 10px;
-      font-size: 12px;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
-    }
-
-    .log {
-      flex: 1;
-      overflow-y: auto;
-      padding: 18px 0;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .bubble {
-      max-width: 92%;
-      padding: 12px 14px;
-      border-radius: 14px;
-      line-height: 1.45;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    .bubble.user {
-      margin-left: auto;
-      background: var(--bg-user);
-    }
-
-    .bubble.assistant {
-      background: var(--bg-raise);
-      border: 1px solid var(--line);
-    }
-
-    .card {
-      max-width: 92%;
-      background: #221c14;
-      border: 1px solid rgba(224, 177, 90, 0.45);
-      border-radius: 14px;
-      padding: 14px;
-      box-shadow: var(--shadow);
-    }
-
-    .card h2 {
-      margin: 0 0 6px;
-      font-size: 13px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--gold);
-    }
-
-    .card p {
-      margin: 0;
-      line-height: 1.45;
-    }
-
-    .card .meta {
-      margin-top: 8px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    .card .mode-real {
-      margin-top: 8px;
-      color: var(--danger);
-      font-weight: 650;
-    }
-
-    .card .mode-simulated {
-      margin-top: 8px;
-      color: var(--ok);
-    }
-
-    .card .detail {
-      margin-top: 6px;
-      color: var(--text);
-    }
-
-    .actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    button, textarea {
-      font: inherit;
-    }
-
-    button {
-      border: 0;
-      border-radius: 10px;
-      padding: 8px 12px;
-      cursor: pointer;
-    }
-
-    button:disabled {
-      cursor: default;
-      opacity: 0.55;
-    }
-
-    .confirm {
-      background: var(--gold);
-      color: var(--gold-ink);
-      font-weight: 650;
-    }
-
-    .cancel {
-      background: transparent;
-      color: var(--text);
-      border: 1px solid var(--line);
-    }
-
-    .result {
-      margin-top: 10px;
-      color: var(--ok);
-      font-size: 14px;
-    }
-
-    .result.cancelled { color: var(--danger); }
-
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-
-    .chips button {
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 6px 10px;
-      font-size: 13px;
-    }
-
-    .chips button:hover { color: var(--text); border-color: var(--gold); }
-
-    form {
-      display: flex;
-      gap: 8px;
-      align-items: flex-end;
-      padding-top: 8px;
-    }
-
-    textarea {
-      flex: 1;
-      resize: none;
-      min-height: 52px;
-      max-height: 160px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: var(--bg-raise);
-      color: var(--text);
-      padding: 12px;
-    }
-
-    textarea:focus, button:focus-visible {
-      outline: 2px solid var(--gold);
-      outline-offset: 2px;
-    }
-
-    form button[type="submit"] {
-      background: var(--gold);
-      color: var(--gold-ink);
-      font-weight: 650;
-      min-height: 52px;
-      padding: 0 16px;
-    }
-
-    .header-end {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 8px;
-    }
-
-    .header-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
-
-    #modelSelect {
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--bg-raise);
-      color: var(--text);
-      padding: 6px 10px;
-      max-width: min(240px, 45vw);
-      font: inherit;
-      font-size: 13px;
-    }
-
-    #modelSelect:focus-visible {
-      outline: 2px solid var(--gold);
-      outline-offset: 2px;
-    }
-
-    #settingsBtn {
-      background: transparent;
-      color: var(--text);
-      border: 1px solid var(--line);
-      font-size: 13px;
-    }
-
-    #settingsBtn:hover {
-      border-color: var(--gold);
-      color: var(--gold);
-    }
-
-    #settingsDialog {
-      border: 1px solid var(--line);
-      background: var(--bg-raise);
-      color: var(--text);
-      border-radius: 14px;
-      padding: 0;
-      width: min(520px, calc(100% - 24px));
-      box-shadow: var(--shadow);
-    }
-
-    #settingsDialog::backdrop {
-      background: rgba(0, 0, 0, 0.55);
-    }
-
-    #settingsForm {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding: 18px;
-      align-items: stretch;
-    }
-
-    #settingsForm h2 {
-      margin: 0;
-      font-size: 16px;
-      color: var(--gold);
-      letter-spacing: 0.06em;
-    }
-
-    #settingsProviders {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      max-height: 40vh;
-      overflow-y: auto;
-    }
-
-    .settings-provider {
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .settings-provider strong {
-      font-size: 14px;
-    }
-
-    .settings-provider .status {
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    #settingsForm label {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      font-size: 14px;
-    }
-
-    #settingsForm input[type="text"],
-    #settingsForm input[type="password"] {
-      border-radius: 10px;
-      border: 1px solid var(--line);
-      background: var(--bg);
-      color: var(--text);
-      padding: 8px 10px;
-      font: inherit;
-    }
-
-    #settingsForm .actions {
-      margin-top: 4px;
-    }
-
-    #settingsForm .provider-actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    #settingsForm .provider-actions button {
-      background: transparent;
-      color: var(--text);
-      border: 1px solid var(--line);
-      font-size: 13px;
-    }
-
-    #settingsForm .provider-actions button.save-key {
-      background: var(--gold);
-      color: var(--gold-ink);
-      border: 0;
-      font-weight: 650;
-    }
-  </style>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <div class="app">
-    <header>
-      <div>
-        <h1>J.A.R.V.I.S.</h1>
-        <p class="subtitle">Assistente locale. Le azioni sensibili aspettano la tua conferma.</p>
-      </div>
-      <div class="header-end">
-        <div class="badge" id="mode">Parser locale</div>
-        <div class="header-actions">
-          <select id="modelSelect" aria-label="Modello"></select>
-          <button type="button" id="settingsBtn">Impostazioni</button>
-        </div>
-      </div>
-    </header>
-    <main class="log" id="log" aria-live="polite"></main>
-    <div class="chips" id="chips"></div>
-    <form id="composer">
-      <label class="visually-hidden" for="message" style="position:absolute;left:-999px">Messaggio</label>
-      <textarea id="message" rows="2" placeholder="Scrivi un comando in italiano" required></textarea>
-      <button type="submit">Invia</button>
-    </form>
+  <div class="mobile-bar">
+    <button class="icon-btn" id="openSidebar" type="button" aria-label="Apri sessioni">☰</button>
+    <strong>J.A.R.V.I.S.</strong>
+    <button class="icon-btn" id="openInspector" type="button" aria-label="Apri ispettore">▣</button>
   </div>
+  <div class="drawer-backdrop" id="backdrop"></div>
+
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar" aria-label="Sessioni">
+      <div class="brand">
+        <div>
+          <h1>J.A.R.V.I.S.</h1>
+          <p>Assistente con conferma umana</p>
+        </div>
+        <button class="icon-btn" id="collapseSidebar" type="button" aria-label="Chiudi sessioni">⟨</button>
+      </div>
+      <div class="sidebar-tools">
+        <button class="primary" id="newChat" type="button">Nuova chat</button>
+      </div>
+      <label class="visually-hidden" for="sessionSearch">Cerca sessioni</label>
+      <input class="search" id="sessionSearch" type="search" placeholder="Cerca sessioni (Ctrl+K)">
+      <div class="thread-list" id="threadList"></div>
+      <div class="sidebar-foot">
+        <button class="ghost" id="themeBtn" type="button">Tema chiaro</button>
+        <button class="ghost" id="settingsBtn" type="button">Impostazioni</button>
+      </div>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-head">
+        <div class="chat-head-title">
+          <h2 id="sessionTitle">Nuova chat</h2>
+          <p class="session-meta" id="sessionMeta">Le azioni sensibili aspettano la tua conferma.</p>
+        </div>
+        <div class="composer-left">
+          <span class="badge" id="mode">Modello</span>
+          <span class="tag" id="runStatus">Pronto</span>
+          <button class="icon-btn desktop-only" id="toggleSidebar" type="button" aria-label="Mostra o nascondi sessioni">☰</button>
+          <button class="icon-btn desktop-only" id="toggleInspector" type="button" aria-label="Mostra o nascondi ispettore">▣</button>
+        </div>
+      </header>
+      <section class="log" id="log" aria-live="polite"></section>
+      <div class="composer-wrap">
+        <form class="composer" id="composer">
+          <div class="attach-row" id="attachRow"></div>
+          <label class="visually-hidden" for="message">Messaggio</label>
+          <textarea id="message" rows="2" maxlength="4000" placeholder="Scrivi un messaggio. Invio per inviare, Maiusc+Invio per andare a capo." required></textarea>
+          <div class="composer-tools">
+            <div class="composer-left">
+              <button class="ghost" id="attachBtn" type="button">Allega</button>
+              <input class="visually-hidden" id="attachInput" type="file" multiple accept=".txt,.md,.json,.csv,.log">
+              <select id="modeSelect" aria-label="Modalità">
+                <option value="chat">Chat</option>
+                <option value="agent" selected>Agente</option>
+              </select>
+              <select id="modelSelect" aria-label="Modello"></select>
+            </div>
+            <div class="composer-right">
+              <span class="muted" id="charCount">0/4000</span>
+              <button class="danger hidden" id="stopBtn" type="button">Stop</button>
+              <button class="primary" id="sendBtn" type="submit">Invia</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="Ispettore">
+      <div class="inspector-head">
+        <h2>Dettagli</h2>
+        <button class="icon-btn" id="collapseInspector" type="button" aria-label="Chiudi ispettore">⟩</button>
+      </div>
+      <div class="inspector-tabs">
+        <button class="ghost active" type="button" data-tab="activity">Attività</button>
+        <button class="ghost" type="button" data-tab="artifacts">Risposte</button>
+        <button class="ghost" type="button" data-tab="context">Contesto</button>
+        <button class="ghost" type="button" data-tab="logs">Log</button>
+      </div>
+      <div class="inspector-body" id="inspectorBody"></div>
+    </aside>
+  </div>
+
   <dialog id="settingsDialog">
     <form method="dialog" id="settingsForm">
       <h2>Impostazioni modelli</h2>
+      <p class="muted">Aggiungi una chiave cloud, un host Ollama o un endpoint locale. Il modello si sceglie dal composer.</p>
       <div id="settingsProviders"></div>
       <label>Host Ollama <input id="ollamaHost" type="text" autocomplete="off"></label>
       <span class="status" id="ollamaReachStatus"></span>
       <label>URL locale OpenAI-compatible <input id="localBaseUrl" type="text" autocomplete="off"></label>
       <span class="status" id="compatReachStatus"></span>
-      <div class="actions">
-        <button type="submit" value="save">Salva host locali</button>
-        <button type="submit" value="close">Chiudi</button>
+      <div class="provider-actions">
+        <button class="primary" type="submit" value="save">Salva host locali</button>
+        <button class="ghost" type="submit" value="close">Chiudi</button>
       </div>
     </form>
   </dialog>
-  <script>
-    const logEl = document.getElementById("log");
-    const form = document.getElementById("composer");
-    const input = document.getElementById("message");
-    const modeEl = document.getElementById("mode");
-    const chips = document.getElementById("chips");
-    const modelSelect = document.getElementById("modelSelect");
-    const settingsBtn = document.getElementById("settingsBtn");
-    const settingsDialog = document.getElementById("settingsDialog");
-    const settingsForm = document.getElementById("settingsForm");
-    const settingsProviders = document.getElementById("settingsProviders");
-    const ollamaHostInput = document.getElementById("ollamaHost");
-    const localBaseUrlInput = document.getElementById("localBaseUrl");
-    const ollamaReachStatus = document.getElementById("ollamaReachStatus");
-    const compatReachStatus = document.getElementById("compatReachStatus");
-    const tokenMeta = document.querySelector('meta[name="jarvis-token"]');
-    const jarvisToken = tokenMeta ? (tokenMeta.getAttribute("content") || "") : "";
 
-    function reachStatusText(reachable) {
-      if (reachable === true) return "raggiungibile";
-      if (reachable === false) return "non raggiungibile";
-      return "";
-    }
-
-    const examples = [
-      "Riassumi le email",
-      "Che impegni ho",
-      "Crea una nota titolo: Spesa contenuto: Comprare il latte",
-      "Ricordami di chiamare Marco domani",
-      "Invia una email a mario@example.com oggetto: Ciao corpo: Ci sentiamo domani",
-      "Elimina il file report.pdf"
-    ];
-
-    examples.forEach((example) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = example;
-      button.addEventListener("click", () => {
-        input.value = example;
-        input.focus();
-      });
-      chips.appendChild(button);
-    });
-
-    function addBubble(role, text) {
-      const el = document.createElement("div");
-      el.className = "bubble " + role;
-      el.textContent = text;
-      logEl.appendChild(el);
-      logEl.scrollTop = logEl.scrollHeight;
-      return el;
-    }
-
-    function actionIsSimulated(action) {
-      if (action && action.is_simulated === false) return false;
-      if (action && action.mode === "real") return false;
-      return true;
-    }
-
-    function addCard(action) {
-      const card = document.createElement("article");
-      card.className = "card";
-      card.dataset.id = String(action.id);
-      const simulated = actionIsSimulated(action);
-      card.dataset.simulated = simulated ? "1" : "0";
-
-      const title = document.createElement("h2");
-      title.textContent = action.action_type === "delete_file" ? "Conferma eliminazione" : "Conferma invio";
-      const summary = document.createElement("p");
-      summary.textContent = action.summary;
-      const mode = document.createElement("p");
-      mode.className = simulated ? "mode-simulated" : "mode-real";
-      if (action.action_type === "delete_file") {
-        mode.textContent = "Simulazione: nessun file verrà cancellato dal disco.";
-      } else if (simulated) {
-        mode.textContent = "Simulazione: l'email non uscirà da questo computer.";
-      } else {
-        mode.textContent = "Invio reale Gmail: confermando, il messaggio partirà davvero.";
-      }
-      card.append(title, summary, mode);
-      const payload = action.payload || {};
-      if (action.action_type === "send_email") {
-        const recipient = document.createElement("p");
-        recipient.className = "detail";
-        recipient.textContent = "Destinatario: " + (payload.to || "");
-        const subject = document.createElement("p");
-        subject.className = "detail";
-        subject.textContent = "Oggetto: " + (payload.subject || "");
-        card.append(recipient, subject);
-      }
-      const meta = document.createElement("p");
-      meta.className = "meta";
-      meta.textContent = "Azione #" + action.id + " · in attesa · " + (simulated ? "simulazione" : "invio reale Gmail");
-      card.append(meta);
-
-      if (action.status === "pending") {
-        const actions = document.createElement("div");
-        actions.className = "actions";
-        const confirm = document.createElement("button");
-        confirm.type = "button";
-        confirm.className = "confirm";
-        confirm.textContent = "Conferma";
-        const cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.className = "cancel";
-        cancel.textContent = "Annulla";
-        confirm.addEventListener("click", () => resolveAction(action.id, "confirm", card, confirm, cancel));
-        cancel.addEventListener("click", () => resolveAction(action.id, "cancel", card, confirm, cancel));
-        actions.append(confirm, cancel);
-        card.appendChild(actions);
-      } else {
-        showResolved(card, action.status, action.status === "executed" ? "Già risolta." : "Già annullata.");
-      }
-
-      logEl.appendChild(card);
-      logEl.scrollTop = logEl.scrollHeight;
-    }
-
-    function showResolved(card, status, text) {
-      const buttons = card.querySelector(".actions");
-      if (buttons) buttons.remove();
-      const meta = card.querySelector(".meta");
-      if (meta) {
-        const simulated = card.dataset.simulated !== "0";
-        const executedLabel = simulated ? "eseguita (simulazione)" : "eseguita (invio reale Gmail)";
-        const label = status === "executed" ? executedLabel : "annullata";
-        meta.textContent = "Azione #" + card.dataset.id + " · " + label;
-      }
-      const result = document.createElement("p");
-      result.className = "result" + (status === "cancelled" ? " cancelled" : "");
-      result.textContent = text;
-      card.appendChild(result);
-    }
-
-    async function resolveAction(id, kind, card, confirm, cancel) {
-      confirm.disabled = true;
-      cancel.disabled = true;
-      try {
-        const response = await fetch("/api/actions/" + id + "/" + kind, {
-          method: "POST",
-          headers: { "X-Jarvis-Token": jarvisToken }
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          confirm.disabled = false;
-          cancel.disabled = false;
-          addBubble("assistant", data.detail || "Non sono riuscito a aggiornare l'azione.");
-          return;
-        }
-        showResolved(card, data.status, data.log || "Aggiornata.");
-      } catch (error) {
-        confirm.disabled = false;
-        cancel.disabled = false;
-        addBubble("assistant", "Errore di rete durante la conferma.");
-      }
-    }
-
-    function badgeText(model) {
-      if (!model) return "Parser locale";
-      if (model.id === "parser") return "Parser locale";
-      const tools = model.supports_tools === false
-        ? "solo chat"
-        : (model.supports_tools === "unknown" ? "tool da verificare" : "tool");
-      const availability = model.available === false ? " · non disponibile" : "";
-      return model.label + " · " + tools + availability;
-    }
-
-    async function loadModels() {
-      try {
-        const response = await fetch("/api/models");
-        if (!response.ok) throw new Error("models");
-        const data = await response.json();
-        modelSelect.innerHTML = "";
-        (data.models || []).forEach((item) => {
-          const option = document.createElement("option");
-          option.value = item.id;
-          option.textContent = item.label + (item.available === false ? " (non disponibile)" : "");
-          modelSelect.appendChild(option);
-        });
-        modelSelect.value = data.selected;
-        const current = (data.models || []).find((item) => item.id === data.selected);
-        modeEl.textContent = badgeText(current);
-      } catch (error) {
-        modeEl.textContent = "Offline";
-      }
-    }
-
-    modelSelect.addEventListener("change", async () => {
-      try {
-        await fetch("/api/models/selected", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: modelSelect.value })
-        });
-        await loadModels();
-      } catch (error) {
-        modeEl.textContent = "Offline";
-      }
-    });
-
-    function providerStatusText(provider) {
-      if (provider.configured) {
-        const hint = provider.hint ? " · " + provider.hint : "";
-        return "configurata" + hint;
-      }
-      return "mancante";
-    }
-
-    async function loadSettings() {
-      const response = await fetch("/api/settings");
-      const data = await response.json();
-      ollamaHostInput.value = data.ollama_host || "";
-      localBaseUrlInput.value = data.local_llm_base_url || "";
-      const ollamaRow = (data.providers || []).find((provider) => provider.id === "ollama");
-      const compatRow = (data.providers || []).find((provider) => provider.id === "compat");
-      ollamaReachStatus.textContent = reachStatusText(
-        data.ollama_reachable ?? (ollamaRow && ollamaRow.reachable)
-      );
-      compatReachStatus.textContent = reachStatusText(
-        data.compat_reachable ?? (compatRow && compatRow.reachable)
-      );
-      settingsProviders.innerHTML = "";
-      (data.providers || [])
-        .filter((provider) => provider.kind === "cloud")
-        .forEach((provider) => {
-          const row = document.createElement("div");
-          row.className = "settings-provider";
-
-          const title = document.createElement("strong");
-          title.textContent = provider.label;
-          const status = document.createElement("span");
-          status.className = "status";
-          status.textContent = providerStatusText(provider);
-
-          const keyInput = document.createElement("input");
-          keyInput.type = "password";
-          keyInput.placeholder = "Nuova chiave API";
-          keyInput.autocomplete = "off";
-          keyInput.dataset.provider = provider.id;
-
-          const actions = document.createElement("div");
-          actions.className = "provider-actions";
-          const saveBtn = document.createElement("button");
-          saveBtn.type = "button";
-          saveBtn.className = "save-key";
-          saveBtn.textContent = "Salva";
-          const removeBtn = document.createElement("button");
-          removeBtn.type = "button";
-          removeBtn.textContent = "Rimuovi";
-
-          saveBtn.addEventListener("click", async () => {
-            const apiKey = keyInput.value.trim();
-            if (!apiKey) return;
-            saveBtn.disabled = true;
-            removeBtn.disabled = true;
-            try {
-              const putResponse = await fetch("/api/settings/providers/" + provider.id, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ api_key: apiKey })
-              });
-              if (!putResponse.ok) {
-                const err = await putResponse.json().catch(() => ({}));
-                alert(err.detail || "Salvataggio non riuscito.");
-                return;
-              }
-              keyInput.value = "";
-              await loadSettings();
-              await loadModels();
-            } catch (error) {
-              alert("Errore di rete durante il salvataggio.");
-            } finally {
-              saveBtn.disabled = false;
-              removeBtn.disabled = false;
-            }
-          });
-
-          removeBtn.addEventListener("click", async () => {
-            saveBtn.disabled = true;
-            removeBtn.disabled = true;
-            try {
-              await fetch("/api/settings/providers/" + provider.id, { method: "DELETE" });
-              await loadSettings();
-              await loadModels();
-            } catch (error) {
-              alert("Errore di rete durante la rimozione.");
-            } finally {
-              saveBtn.disabled = false;
-              removeBtn.disabled = false;
-            }
-          });
-
-          actions.append(saveBtn, removeBtn);
-          row.append(title, status, keyInput, actions);
-          settingsProviders.appendChild(row);
-        });
-    }
-
-    settingsBtn.addEventListener("click", async () => {
-      try {
-        await loadSettings();
-        settingsDialog.showModal();
-      } catch (error) {
-        alert("Non riesco a caricare le impostazioni.");
-      }
-    });
-
-    settingsForm.addEventListener("submit", async (event) => {
-      const action = event.submitter && event.submitter.value;
-      if (action !== "save") return;
-      event.preventDefault();
-      const host = ollamaHostInput.value.trim() || "http://127.0.0.1:11434";
-      const baseUrl = localBaseUrlInput.value.trim();
-      try {
-        const ollamaResponse = await fetch("/api/settings/providers/ollama", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ host })
-        });
-        if (!ollamaResponse.ok) {
-          const err = await ollamaResponse.json().catch(() => ({}));
-          alert(err.detail || "Host Ollama non valido.");
-          return;
-        }
-        if (baseUrl) {
-          const compatResponse = await fetch("/api/settings/providers/compat", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ base_url: baseUrl })
-          });
-          if (!compatResponse.ok) {
-            const err = await compatResponse.json().catch(() => ({}));
-            alert(err.detail || "URL locale non valido.");
-            return;
-          }
-        }
-        await loadSettings();
-        await loadModels();
-      } catch (error) {
-        alert("Errore di rete durante il salvataggio.");
-      }
-    });
-
-    function parseSseBlock(block) {
-      let eventName = "message";
-      let dataLine = "";
-      block.split("\n").forEach((line) => {
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLine = line.slice(5).trim();
-      });
-      if (!dataLine) return { event: eventName, data: null };
-      try {
-        return { event: eventName, data: JSON.parse(dataLine) };
-      } catch (error) {
-        return { event: eventName, data: null };
-      }
-    }
-
-    async function consumeChatStream(response) {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let assistantBubble = null;
-
-      function ensureAssistantBubble() {
-        if (!assistantBubble) assistantBubble = addBubble("assistant", "");
-        return assistantBubble;
-      }
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split("\n\n");
-        buffer = chunks.pop() || "";
-        for (const chunk of chunks) {
-          if (!chunk.trim()) continue;
-          const { event, data } = parseSseBlock(chunk);
-          if (event === "delta" && data && data.text) {
-            ensureAssistantBubble().textContent += data.text;
-            logEl.scrollTop = logEl.scrollHeight;
-          } else if (event === "pending_action" && data) {
-            addCard(data);
-          } else if (event === "error") {
-            const message = (data && data.message) || "Errore durante lo streaming.";
-            if (assistantBubble) assistantBubble.textContent += (assistantBubble.textContent ? "\n" : "") + message;
-            else addBubble("assistant", message);
-          } else if (event === "done") {
-            if (data && data.pending_action) {
-              addCard(data.pending_action);
-            }
-            await loadModels();
-          }
-        }
-      }
-    }
-
-    async function loadPending() {
-      try {
-        const response = await fetch("/api/actions?status=pending");
-        const data = await response.json();
-        (data.actions || []).slice().reverse().forEach(addCard);
-      } catch (error) {
-        addBubble("assistant", "Non riesco a leggere le azioni in attesa.");
-      }
-    }
-
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const message = input.value.trim();
-      if (!message) return;
-      input.value = "";
-      addBubble("user", message);
-      const submit = form.querySelector("button[type=submit]");
-      submit.disabled = true;
-      try {
-        const response = await fetch("/api/chat/stream", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message })
-        });
-        if (!response.ok) {
-          const data = await response.json().catch(() => ({}));
-          addBubble("assistant", data.detail || "Richiesta non valida.");
-        } else {
-          await consumeChatStream(response);
-        }
-      } catch (error) {
-        addBubble("assistant", "Il server non risponde. Controlla che Uvicorn sia avviato.");
-      } finally {
-        submit.disabled = false;
-        input.focus();
-      }
-    });
-
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        form.requestSubmit();
-      }
-    });
-
-    async function loadHistory() {
-      try {
-        const response = await fetch("/api/chat/history");
-        const data = await response.json();
-        const messages = data.messages || [];
-        if (!messages.length) {
-          addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
-          return;
-        }
-        messages.forEach((item) => {
-          addBubble(item.role === "user" ? "user" : "assistant", item.content);
-        });
-      } catch (error) {
-        addBubble("assistant", "Pronto. Scrivi un comando oppure scegli un esempio qui sotto. Senza chiave API uso il parser locale.");
-      }
-    }
-
-    (async () => {
-      await loadHistory();
-      await loadModels();
-      await loadPending();
-    })();
-  </script>
+  <script src="/static/markdown.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

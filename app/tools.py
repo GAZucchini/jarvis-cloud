@@ -54,7 +54,12 @@ SAFE_TOOL_NAMES = {
     "list_reminders",
 }
 
-SENSITIVE_TOOL_NAMES = {"send_email", "delete_file"}
+SENSITIVE_TOOL_NAMES = {
+    "send_email",
+    "delete_file",
+    "calendar.create_event",
+    "calendar.update_event",
+}
 
 WEEKDAYS = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
 MONTHS = [
@@ -204,6 +209,16 @@ def simulation_text(name: str, payload: dict[str, Any]) -> str:
             f"[simulazione] Eliminazione di «{payload['filename']}» segnata come eseguita. "
             "Nessun file è stato cancellato dal disco."
         )
+    if name == "calendar.create_event":
+        return (
+            f"[simulazione] Creazione evento «{payload.get('title') or payload.get('summary') or 'evento'}» "
+            "segnata come eseguita. Google Calendar resta in sola lettura."
+        )
+    if name == "calendar.update_event":
+        return (
+            f"[simulazione] Aggiornamento evento {payload.get('event_id') or 'n/d'} "
+            "segnato come eseguito. Google Calendar resta in sola lettura."
+        )
     raise ValueError(f"Azione sensibile sconosciuta: {name}")
 
 
@@ -302,6 +317,8 @@ def execute_confirmed_sensitive(name: str, payload: dict[str, Any]) -> str:
     validated = _validate_sensitive(name, payload)
     if name == "delete_file":
         return simulation_text(name, validated)
+    if name in {"calendar.create_event", "calendar.update_event"}:
+        return simulation_text(name, validated)
     if name == "send_email":
         service = _gmail_service()
         if service is None:
@@ -361,7 +378,7 @@ def _validate_due_date(due_date: str) -> str:
     return due_date
 
 
-def _validate_sensitive(name: str, args: dict[str, Any]) -> dict[str, str]:
+def _validate_sensitive(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "send_email":
         return _validate_email_fields(args)
     if name == "delete_file":
@@ -371,14 +388,41 @@ def _validate_sensitive(name: str, args: dict[str, Any]) -> dict[str, str]:
         if any(part in filename for part in ("..", "/", "\\", "\x00")):
             raise ValueError("Nome file non consentito")
         return {"filename": filename}
+    if name == "calendar.create_event":
+        title = str(args.get("title") or args.get("summary") or "").strip()
+        start = str(args.get("start") or "").strip()
+        if not title:
+            raise ValueError("Manca il titolo dell'evento")
+        if not start:
+            raise ValueError("Manca l'inizio dell'evento")
+        payload = {"title": title, "start": start}
+        if args.get("message_id"):
+            payload["message_id"] = str(args["message_id"])
+        return payload
+    if name == "calendar.update_event":
+        event_id = str(args.get("event_id") or "").strip()
+        if not event_id:
+            raise ValueError("Manca l'identificativo dell'evento")
+        payload = {"event_id": event_id}
+        if args.get("start"):
+            payload["start"] = str(args["start"]).strip()
+        if args.get("title") or args.get("summary"):
+            payload["title"] = str(args.get("title") or args.get("summary")).strip()
+        if args.get("message_id"):
+            payload["message_id"] = str(args["message_id"])
+        return payload
     raise ValueError(f"Azione sensibile sconosciuta: {name}")
 
 
-def _summary(name: str, payload: dict[str, str]) -> str:
+def _summary(name: str, payload: dict[str, Any]) -> str:
     if name == "send_email":
         return f"Inviare un'email a {payload['to']} — {payload['subject']}"
     if name == "delete_file":
         return f"Eliminare il file «{payload['filename']}» (simulazione, il disco non viene toccato)"
+    if name == "calendar.create_event":
+        return f"Creare l'evento «{payload['title']}» (simulazione, il calendario non viene modificato)"
+    if name == "calendar.update_event":
+        return f"Aggiornare l'evento {payload['event_id']} (simulazione, il calendario non viene modificato)"
     raise ValueError(name)
 
 
