@@ -720,12 +720,15 @@ def _run_tool_calls(calls: list[dict[str, Any]]) -> dict[str, Any]:
 def _public_pending(action: dict[str, Any] | None) -> dict[str, Any] | None:
     if action is None:
         return None
+    simulated = tools.action_is_simulated(action["action_type"])
     return {
         "id": action["id"],
         "action_type": action["action_type"],
         "summary": action["summary"],
         "status": action["status"],
         "payload": action["payload"],
+        "is_simulated": simulated,
+        "mode": "simulated" if simulated else "real",
     }
 
 

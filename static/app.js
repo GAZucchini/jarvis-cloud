@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+const jarvisToken = document.querySelector('meta[name="jarvis-token"]')?.content || "";
 
 const examples = [
   "Riassumi le email",
@@ -143,6 +144,7 @@ function pendingCard(action) {
   const card = document.createElement("article");
   card.className = "pending-card";
   card.dataset.id = String(action.id);
+  const simulated = action.is_simulated !== false && action.mode !== "real";
   const title = action.action_type === "delete_file" ? "Conferma eliminazione" : "Conferma invio";
   card.innerHTML = `
     <div class="inner">
@@ -150,6 +152,16 @@ function pendingCard(action) {
       <p>${JarvisMarkdown.escapeHtml(action.summary || "")}</p>
       <p class="muted">Azione #${action.id} · ${JarvisMarkdown.escapeHtml(action.status || "pending")}</p>
     </div>`;
+  const mode = document.createElement("p");
+  mode.className = "action-mode " + (simulated ? "simulated" : "real");
+  if (action.action_type === "delete_file") {
+    mode.textContent = "Simulazione: nessun file verrà cancellato dal disco.";
+  } else if (simulated) {
+    mode.textContent = "Simulazione: l'email non uscirà da questo computer.";
+  } else {
+    mode.textContent = "Invio reale Gmail: confermando, il messaggio partirà davvero.";
+  }
+  card.appendChild(mode);
   if (action.status === "pending") {
     const actions = document.createElement("div");
     actions.className = "actions inner";
@@ -483,18 +495,13 @@ async function consumeChatStream(response) {
         renderThread();
         renderInspector();
       } else if (event === "pending_action" && data) {
-        state.pending.push(data);
-        renderThread();
-        renderInspector();
+        await loadPending();
       } else if (event === "error") {
         const message = (data && data.message) || "Errore durante lo streaming.";
         ensureAssistant().content += (ensureAssistant().content ? "\n" : "") + message;
         setStatus("err", "Errore");
         renderThread();
       } else if (event === "done") {
-        if (data && data.pending_action && !state.pending.some((item) => item.id === data.pending_action.id)) {
-          state.pending.push(data.pending_action);
-        }
         if (data && data.reply && state.currentAssistant && !state.currentAssistant.content) {
           state.currentAssistant.content = data.reply;
         }
@@ -508,7 +515,10 @@ async function resolveAction(id, kind, card, confirm, cancel) {
   confirm.disabled = true;
   cancel.disabled = true;
   try {
-    const response = await fetch("/api/actions/" + id + "/" + kind, { method: "POST" });
+    const response = await fetch("/api/actions/" + id + "/" + kind, {
+      method: "POST",
+      headers: { "X-Jarvis-Token": jarvisToken }
+    });
     const data = await response.json();
     if (!response.ok) {
       confirm.disabled = false;

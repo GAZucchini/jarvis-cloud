@@ -11,6 +11,9 @@ from .http_client import get_json
 PROBE_TIMEOUT = 1.5
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LOCAL_URL_REJECTED = "URL locale non consentito. Usa http://127.0.0.1 o localhost."
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+OPENAI_HOSTS = {"api.openai.com"}
+OPENAI_URL_REJECTED = "URL OpenAI non consentito. Usa https://api.openai.com oppure un endpoint locale."
 
 
 def is_allowed_local_url(url: str) -> bool:
@@ -46,6 +49,21 @@ def local_llm_base_url() -> str:
     if base and not is_allowed_local_url(base):
         raise ValueError("URL locale non consentito")
     return base
+
+
+def openai_base_url() -> str:
+    """OPENAI_BASE_URL: HTTPS verso api.openai.com, oppure loopback per un proxy locale."""
+    raw = os.getenv("OPENAI_BASE_URL", "").strip().rstrip("/")
+    if not raw:
+        return OPENAI_DEFAULT_BASE_URL
+    normalized = _with_scheme(raw)
+    parsed = urlparse(normalized)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host in OPENAI_HOSTS:
+        return normalized
+    if is_allowed_local_url(normalized):
+        return normalized
+    raise ValueError(OPENAI_URL_REJECTED)
 
 
 def _probe_ollama_models() -> list[str]:
@@ -129,7 +147,10 @@ def _list_cloud_models(provider: str, key: str) -> list[str]:
             return names or fallback
         base = spec.default_base_url
         if provider == "openai":
-            base = os.getenv("OPENAI_BASE_URL", "").strip().rstrip("/") or base
+            try:
+                base = openai_base_url()
+            except ValueError:
+                return fallback
         payload = get_json(base.rstrip("/") + "/models", {"Authorization": f"Bearer {key}"}, PROBE_TIMEOUT)
         names = [str(item.get("id") or "") for item in (payload or {}).get("data") or [] if item.get("id")]
         return names or fallback
@@ -222,7 +243,10 @@ def resolve_selected() -> dict:
         except ValueError:
             base_url = ""
     elif provider == "openai":
-        base_url = os.getenv("OPENAI_BASE_URL", "").strip().rstrip("/") or base_url
+        try:
+            base_url = openai_base_url()
+        except ValueError:
+            base_url = spec.default_base_url
     return {
         "id": selected,
         "provider": provider,

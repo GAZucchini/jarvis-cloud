@@ -337,6 +337,14 @@ html[data-theme="light"] .tok-kw { color: #1d4ed8; }
   color: var(--warn);
 }
 
+.pending-card .action-mode {
+  margin: 0 12px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pending-card .action-mode.simulated { color: var(--ok); }
+.pending-card .action-mode.real { color: var(--danger); }
+
 .error-card h3 { color: var(--danger); }
 .pending-card .actions, .composer-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 
