@@ -134,6 +134,22 @@
       font-size: 13px;
     }
 
+    .card .mode-real {
+      margin-top: 8px;
+      color: var(--danger);
+      font-weight: 650;
+    }
+
+    .card .mode-simulated {
+      margin-top: 8px;
+      color: var(--ok);
+    }
+
+    .card .detail {
+      margin-top: 6px;
+      color: var(--text);
+    }
+
     .actions {
       display: flex;
       gap: 8px;
@@ -418,6 +434,8 @@
     const localBaseUrlInput = document.getElementById("localBaseUrl");
     const ollamaReachStatus = document.getElementById("ollamaReachStatus");
     const compatReachStatus = document.getElementById("compatReachStatus");
+    const tokenMeta = document.querySelector('meta[name="jarvis-token"]');
+    const jarvisToken = tokenMeta ? (tokenMeta.getAttribute("content") || "") : "";
 
     function reachStatusText(reachable) {
       if (reachable === true) return "raggiungibile";
@@ -454,19 +472,47 @@
       return el;
     }
 
+    function actionIsSimulated(action) {
+      if (action && action.is_simulated === false) return false;
+      if (action && action.mode === "real") return false;
+      return true;
+    }
+
     function addCard(action) {
       const card = document.createElement("article");
       card.className = "card";
       card.dataset.id = String(action.id);
+      const simulated = actionIsSimulated(action);
+      card.dataset.simulated = simulated ? "1" : "0";
 
       const title = document.createElement("h2");
       title.textContent = action.action_type === "delete_file" ? "Conferma eliminazione" : "Conferma invio";
       const summary = document.createElement("p");
       summary.textContent = action.summary;
+      const mode = document.createElement("p");
+      mode.className = simulated ? "mode-simulated" : "mode-real";
+      if (action.action_type === "delete_file") {
+        mode.textContent = "Simulazione: nessun file verrà cancellato dal disco.";
+      } else if (simulated) {
+        mode.textContent = "Simulazione: l'email non uscirà da questo computer.";
+      } else {
+        mode.textContent = "Invio reale Gmail: confermando, il messaggio partirà davvero.";
+      }
+      card.append(title, summary, mode);
+      const payload = action.payload || {};
+      if (action.action_type === "send_email") {
+        const recipient = document.createElement("p");
+        recipient.className = "detail";
+        recipient.textContent = "Destinatario: " + (payload.to || "");
+        const subject = document.createElement("p");
+        subject.className = "detail";
+        subject.textContent = "Oggetto: " + (payload.subject || "");
+        card.append(recipient, subject);
+      }
       const meta = document.createElement("p");
       meta.className = "meta";
-      meta.textContent = "Azione #" + action.id + " · in attesa · esecuzione simulata";
-      card.append(title, summary, meta);
+      meta.textContent = "Azione #" + action.id + " · in attesa · " + (simulated ? "simulazione" : "invio reale Gmail");
+      card.append(meta);
 
       if (action.status === "pending") {
         const actions = document.createElement("div");
@@ -496,7 +542,9 @@
       if (buttons) buttons.remove();
       const meta = card.querySelector(".meta");
       if (meta) {
-        const label = status === "executed" ? "eseguita (simulata)" : "annullata";
+        const simulated = card.dataset.simulated !== "0";
+        const executedLabel = simulated ? "eseguita (simulazione)" : "eseguita (invio reale Gmail)";
+        const label = status === "executed" ? executedLabel : "annullata";
         meta.textContent = "Azione #" + card.dataset.id + " · " + label;
       }
       const result = document.createElement("p");
@@ -509,7 +557,10 @@
       confirm.disabled = true;
       cancel.disabled = true;
       try {
-        const response = await fetch("/api/actions/" + id + "/" + kind, { method: "POST" });
+        const response = await fetch("/api/actions/" + id + "/" + kind, {
+          method: "POST",
+          headers: { "X-Jarvis-Token": jarvisToken }
+        });
         const data = await response.json();
         if (!response.ok) {
           confirm.disabled = false;

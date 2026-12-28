@@ -211,6 +211,13 @@ def google_configured() -> bool:
     return CREDENTIALS_PATH.is_file()
 
 
+def action_is_simulated(name: str) -> bool:
+    """`delete_file` resta sempre simulato; `send_email` è reale solo con Gmail configurato."""
+    if name == "send_email":
+        return not google_configured()
+    return True
+
+
 def _get_google_credentials() -> Any | None:
     """Restituisce credenziali OAuth 2.0 valide (con cache in memoria), oppure None se credentials.json manca."""
     global _cached_creds

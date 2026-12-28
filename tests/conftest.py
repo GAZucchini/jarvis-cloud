@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import storage, tools
+
+_original_testclient_init = TestClient.__init__
+
+
+def _localhost_testclient_init(self, app, *args, **kwargs):
+    kwargs.setdefault("base_url", "http://127.0.0.1")
+    return _original_testclient_init(self, app, *args, **kwargs)
+
+
+TestClient.__init__ = _localhost_testclient_init
 
 
 @pytest.fixture(autouse=True)

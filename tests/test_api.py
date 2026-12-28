@@ -3,7 +3,9 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app import storage, tools
-from app.main import app
+from app.main import SESSION_TOKEN, app
+
+TOKEN_HEADERS = {"X-Jarvis-Token": SESSION_TOKEN}
 
 
 def test_health_does_not_expose_secrets():
@@ -44,8 +46,8 @@ def test_chat_creates_pending_email_and_confirm_is_idempotent(monkeypatch):
         assert chat.status_code == 200
         action_id = chat.json()["pending_action"]["id"]
 
-        first = client.post(f"/api/actions/{action_id}/confirm")
-        second = client.post(f"/api/actions/{action_id}/confirm")
+        first = client.post(f"/api/actions/{action_id}/confirm", headers=TOKEN_HEADERS)
+        second = client.post(f"/api/actions/{action_id}/confirm", headers=TOKEN_HEADERS)
         assert first.status_code == 200
         assert first.json()["status"] == "executed"
         assert second.status_code == 409
@@ -63,7 +65,7 @@ def test_confirm_failure_releases_action(monkeypatch):
         {"to": "mario@example.com", "subject": "Ciao", "body": "Test"},
     )
     with TestClient(app) as client:
-        response = client.post(f"/api/actions/{action['id']}/confirm")
+        response = client.post(f"/api/actions/{action['id']}/confirm", headers=TOKEN_HEADERS)
         assert response.status_code == 502
         assert "gmail down" not in response.text
         restored = storage.get_action(action["id"])
@@ -78,8 +80,8 @@ def test_cancel_pending_action():
         {"filename": "report.pdf"},
     )
     with TestClient(app) as client:
-        response = client.post(f"/api/actions/{action['id']}/cancel")
+        response = client.post(f"/api/actions/{action['id']}/cancel", headers=TOKEN_HEADERS)
         assert response.status_code == 200
         assert response.json()["status"] == "cancelled"
-        again = client.post(f"/api/actions/{action['id']}/cancel")
+        again = client.post(f"/api/actions/{action['id']}/cancel", headers=TOKEN_HEADERS)
         assert again.status_code == 409

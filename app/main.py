@@ -2,24 +2,60 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import agent, model_catalog, providers, settings_store, storage, tools
 from .paths import BASE_DIR, RESOURCE_DIR
 
 ROOT = BASE_DIR
 STATIC_DIR = RESOURCE_DIR / "static"
+SESSION_TOKEN = secrets.token_urlsafe(32)
+TOKEN_HEADER = "X-Jarvis-Token"
+LOCAL_BROWSER_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("jarvis")
+
+
+def debug_enabled() -> bool:
+    return os.getenv("JARVIS_DEBUG", "").strip() == "1"
+
+
+def _decorate_action(action: dict) -> dict:
+    decorated = dict(action)
+    simulated = tools.action_is_simulated(str(action.get("action_type") or ""))
+    decorated["is_simulated"] = simulated
+    decorated["mode"] = "simulated" if simulated else "real"
+    return decorated
+
+
+def _request_host(value: str) -> str:
+    parsed = urlparse(value)
+    return (parsed.hostname or "").lower()
+
+
+def require_action_guard(request: Request) -> None:
+    provided = request.headers.get(TOKEN_HEADER) or ""
+    if not provided or not hmac.compare_digest(provided, SESSION_TOKEN):
+        raise HTTPException(status_code=403, detail="Token di sessione non valido")
+    for header_name in ("origin", "referer"):
+        raw = (request.headers.get(header_name) or "").strip()
+        if not raw:
+            continue
+        if _request_host(raw) not in LOCAL_BROWSER_HOSTS:
+            raise HTTPException(status_code=403, detail="Origine non consentita")
 
 
 @asynccontextmanager
@@ -39,7 +75,19 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="J.A.R.V.I.S.", version="0.1.0", lifespan=lifespan)
+_DEBUG = debug_enabled()
+app = FastAPI(
+    title="J.A.R.V.I.S.",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url="/docs" if _DEBUG else None,
+    redoc_url="/redoc" if _DEBUG else None,
+    openapi_url="/openapi.json" if _DEBUG else None,
+)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["127.0.0.1", "localhost", "[::1]"],
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -91,11 +139,15 @@ def _settings_payload() -> dict:
         elif provider_id == "ollama":
             ui_host = settings_store.get_setting("ollama_host")
             env_host = (os.getenv("OLLAMA_HOST") or "").strip()
+            try:
+                resolved_host = model_catalog.ollama_host()
+            except ValueError:
+                resolved_host = ""
             row.update(
                 {
-                    "configured": bool(ui_host or env_host or True),
+                    "configured": bool(resolved_host),
                     "hint": "",
-                    "source": "ui" if ui_host else ("env" if env_host else ""),
+                    "source": "ui" if ui_host else ("env" if env_host else "default"),
                     "reachable": model_catalog.probe_ollama_reachable(),
                 }
             )
@@ -131,8 +183,21 @@ class ActionOut(BaseModel):
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+def index() -> HTMLResponse:
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    meta = f'<meta name="jarvis-token" content="{SESSION_TOKEN}">'
+    needle = '<meta charset="utf-8">'
+    if needle in html:
+        html = html.replace(needle, needle + "\n  " + meta, 1)
+    else:
+        html = html.replace("<head>", "<head>\n  " + meta, 1)
+    return HTMLResponse(
+        html,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @app.get("/favicon.ico")
@@ -143,15 +208,17 @@ def favicon() -> FileResponse:
 @app.get("/api/health")
 def health() -> dict:
     status = agent.llm_status()
-    return {
+    payload = {
         "ok": True,
         "mode": status["mode"],
         "provider": status["provider"],
         "model": status["selected"],
         "available": status["available"],
         "supports_tools": status["supports_tools"],
-        "db": str(storage.DB_PATH),
     }
+    if debug_enabled():
+        payload["db"] = str(storage.DB_PATH)
+    return payload
 
 
 @app.get("/api/models")
@@ -250,11 +317,12 @@ def actions(status: str = "pending") -> dict:
         items = storage.list_actions(status)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"actions": items}
+    return {"actions": [_decorate_action(item) for item in items]}
 
 
 @app.post("/api/actions/{action_id}/confirm", response_model=ActionOut)
-def confirm_action(action_id: int) -> ActionOut:
+def confirm_action(action_id: int, request: Request) -> ActionOut:
+    require_action_guard(request)
     existing = storage.get_action(action_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Azione non trovata")
@@ -278,11 +346,12 @@ def confirm_action(action_id: int) -> ActionOut:
     if updated is None:
         raise HTTPException(status_code=409, detail="Azione già risolta")
     log.info("Azione #%s confermata: %s", action_id, message)
-    return ActionOut(ok=True, status="executed", log=message, action=updated)
+    return ActionOut(ok=True, status="executed", log=message, action=_decorate_action(updated))
 
 
 @app.post("/api/actions/{action_id}/cancel", response_model=ActionOut)
-def cancel_action(action_id: int) -> ActionOut:
+def cancel_action(action_id: int, request: Request) -> ActionOut:
+    require_action_guard(request)
     existing = storage.get_action(action_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Azione non trovata")
@@ -293,7 +362,7 @@ def cancel_action(action_id: int) -> ActionOut:
         raise HTTPException(status_code=409, detail="Azione già risolta")
     message = f"Azione #{action_id} annullata: {existing['summary']}"
     log.info(message)
-    return ActionOut(ok=True, status="cancelled", log=message, action=updated)
+    return ActionOut(ok=True, status="cancelled", log=message, action=_decorate_action(updated))
 
 
 if __name__ == "__main__":
