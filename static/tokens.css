@@ -5,12 +5,10 @@
   --font-sans: "Segoe UI", "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
 
-  --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;
-  --space-6: 32px;
 
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -68,10 +66,4 @@ html[data-theme="light"] {
   --code-bg: #f4f4f5;
   --diff-add: rgba(21, 128, 61, 0.12);
   --diff-del: rgba(185, 28, 28, 0.12);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --motion: 0ms;
-  }
 }
